@@ -74,7 +74,7 @@ fm-web/
 - **`packages/engine` has zero DOM and zero Node filesystem/network dependencies.** All randomness uses a seeded PRNG so matches and season ticks are deterministic, reproducible, and testable in headless Vitest runs (including Monte Carlo balance suites across hundreds of simulated matches).
 
 ### 4.2 Single-Port Self-Hosting & Reverse Proxy *(Our Call)*
-- Fastify serves the compiled React SPA (`apps/web/dist`), REST API (`/api/*`), and WebSocket endpoint (`/ws/match`) on **one configurable port** (default `3000`).
+- Fastify serves the compiled React SPA (`apps/web/dist`), REST API (`/api/*`), and WebSocket endpoint (`/ws/match`) on **one configurable port** (default `7779`).
 - `trustProxy: true` is enabled so HTTPS termination via **Cloudflare Tunnel** or **Tailscale Serve** sets secure cookies and real client IPs accurately.
 - Ships with `pnpm start` plus an optional `Dockerfile` and `docker-compose.yml` mounting `./data`.
 
@@ -236,7 +236,7 @@ Focused on the **Top 5 European football nations**, each with **1st and 2nd divi
 
 ## 9. UI / UX & Responsive Design
 
-- **Visual Direction:** Crisp dark FM aesthetic (high contrast, color-coded 1–20 attribute tiers, club primary/secondary accent bar).
+- **Visual Direction:** Crisp dark FM aesthetic (high contrast, color-coded 1–20 attribute tiers, club primary/secondary accent bar), **English (`EN`) only** UI with **USD (`$`)** currency display across all budgets, wages, and valuations.
 - **Desktop & Landscape Tablet Shell:**
   - **Left Sidebar:** Home/Inbox (unread badge), Squad, U21/Youth, Dynamics, Tactics, Training, Medical, Schedule, Competitions, Scouting, Transfers, Staff, Finances, Board Vision, World/Search.
   - **Top Bar:** Club crest/colors, Manager name, Global search bar, Current In-Game Date & Next Match countdown, Save/Checkpoints/Settings menu, and primary **Continue** button.

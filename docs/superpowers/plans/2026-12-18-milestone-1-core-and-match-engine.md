@@ -13,7 +13,8 @@
 ## Global Constraints
 
 - Single-player only; personal single-account login (one-time setup or `FM_ADMIN_USER`/`FM_ADMIN_PASS` env vars, `crypto.scrypt` + per-user salt, `HttpOnly; SameSite=Lax` cookie, `Secure` auto-enabled behind `trustProxy: true`, 5 attempts / 15 min login rate limit).
-- Single configurable server port (default `3000`) serving SPA, `/api/*`, and `/ws/match/*` cleanly behind Cloudflare Tunnel or Tailscale.
+- Single configurable server port (default `7779`) serving SPA, `/api/*`, and `/ws/match/*` cleanly behind Cloudflare Tunnel or Tailscale.
+- Language & Currency: **English (`EN`) only** UI and **USD (`$`)** currency across all club budgets, player valuations, and wages (EA FC / SoFIFA CSV importer parses `€`/`£`/`$` strings and normalizes to USD).
 - `packages/engine` must have zero DOM and zero Node filesystem/network imports, and all randomness must flow through a seeded PRNG.
 - Default football world: 5 European nations with 2 divisions each (England 20+24, Spain 20+22, France 18+18, Italy 20+20, Germany 18+18 = 196 playable clubs + ~48 outer-world clubs) using fictionalized starter names anchored by canonical slot keys (`eng-t1-01`, etc.); zero copyrighted real-world data committed to the repo.
 - Both the 22-agent 2D match engine (`105m × 68m`, 10 ticks/sec) and the fast AI match resolver must consume the shared `MatchReadinessContext` (player attributes, positional/role fit, fitness/condition/sharpness/knocks, morale/happiness, form, coaching staff, training & medical facilities, home/derby context).
@@ -1080,7 +1081,7 @@ git commit -m "feat(server): add live match WebSocket host with reconnect hydrat
 
 - [ ] **Step 1: Scaffold `apps/web` with Vite, React 19, Tailwind CSS v4, Zustand, TanStack Table/Virtual, PixiJS v8, and Vitest + Testing Library**
 
-Configure Vite dev proxy (`/api` and `/ws` → `http://127.0.0.1:3000`) and `apps/web/src/index.css` with crisp dark FM broadcast theme tokens (`--fm-bg`, `--fm-surface`, `--fm-border`, `--fm-accent`, FM attribute tier colors `1–5` muted, `6–10` slate, `11–15` emerald, `16–20` gold/cyan).
+Configure Vite dev proxy (`/api` and `/ws` → `http://127.0.0.1:7779`) and `apps/web/src/index.css` with crisp dark FM broadcast theme tokens (`--fm-bg`, `--fm-surface`, `--fm-border`, `--fm-accent`, FM attribute tier colors `1–5` muted, `6–10` slate, `11–15` emerald, `16–20` gold/cyan).
 
 - [ ] **Step 2: Write the failing UI test for auth gate, pack upload summary, and responsive AppShell**
 
