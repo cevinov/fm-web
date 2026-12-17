@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+.env
+.worktrees/
+.superpowers/
+*.log
+.DS_Store
