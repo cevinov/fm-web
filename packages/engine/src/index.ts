@@ -68,6 +68,20 @@ export type {
   LiveMatchSnapshot,
 } from './types/match.js';
 
+export {
+  TOP_FIVE_PYRAMIDS,
+  OUTER_WORLD_CLUBS,
+} from './world/pyramids.js';
+export type {
+  ClubSeedTemplate,
+  LeaguePyramidConfig,
+  NationPyramidConfig,
+  OuterWorldClubTemplate,
+} from './world/pyramids.js';
+export { generateStarterWorld } from './world/generator.js';
+export { getFifaBreakRanges, scheduleLeagueFixtures } from './world/scheduler.js';
+export type { FifaBreakRange } from './world/scheduler.js';
+
 export type {
   SparsePlayerInput,
   FmPackClub,
