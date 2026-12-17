@@ -95,3 +95,21 @@ export type {
 export { mapEaFcToFm, synthesizePlayerFromSparse } from './importer/synthesizer.js';
 export { parseEaFcCsvToPack } from './importer/eafc-adapter.js';
 export { applyPackToWorld, validateFmPack } from './importer/pack-loader.js';
+
+export {
+  DEFAULT_TEAM_INSTRUCTIONS,
+  ROLE_DEFINITIONS,
+  FORMATION_PRESETS,
+  getPlayerAttribute,
+  computeRoleSuitability,
+  createDefaultTactic,
+} from './tactics/roles.js';
+export type {
+  AttributeRef,
+  DutyModifiers,
+  RoleDecisionWeights,
+  RoleDefinition,
+  FormationSlotDef,
+} from './tactics/roles.js';
+
+export { computeMatchReadiness, computeEffectiveAttribute } from './match/readiness.js';
