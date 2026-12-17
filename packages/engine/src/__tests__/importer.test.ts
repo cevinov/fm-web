@@ -303,4 +303,83 @@ describe('Real-world EA FC CSV & fm-pack-v1 importer', () => {
     expect(squad.length).toBe(22);
     expect(squad.filter((p) => p.positions.GK >= 15).length).toBeGreaterThanOrEqual(2);
   });
+
+  it('rejects incomplete FmPackPlayer attribute objects ({} or missing individual keys) in validateFmPack and applyPackToWorld', () => {
+    const cloneJson = <T>(val: T): T => JSON.parse(JSON.stringify(val)) as T;
+    const basePack = parseEaFcCsvToPack(DIRTY_EAFC_CSV, 'Complete Base', 2025).pack!;
+    const templatePlayer = cloneJson(basePack.players[0]);
+
+    // 1. Rejects empty `{}` objects for any of the 6 attribute groups
+    const groupNames = [
+      'positions',
+      'technical',
+      'mental',
+      'physical',
+      'goalkeeping',
+      'hidden',
+    ] as const;
+    for (const group of groupNames) {
+      const candidate = cloneJson(basePack);
+      (candidate.players[0] as unknown as Record<string, unknown>)[group] = {};
+      const res = validateFmPack(candidate);
+      expect(res.valid).toBe(false);
+      expect(res.errors.some((e) => e.includes(`players[0].${group}.`))).toBe(true);
+      expect(() => applyPackToWorld(candidate, 101)).toThrow(/Invalid fm-pack-v1/);
+    }
+
+    // 2. Rejects a single omitted key in each attribute group
+    const sampleMissingKey: Record<(typeof groupNames)[number], string> = {
+      positions: 'ST',
+      technical: 'finishing',
+      mental: 'bravery',
+      physical: 'pace',
+      goalkeeping: 'reflexes',
+      hidden: 'consistency',
+    };
+    for (const group of groupNames) {
+      const candidate = {
+        ...basePack,
+        source: 'json-full' as const,
+        players: [cloneJson(templatePlayer)],
+      };
+      const groupObj = candidate.players[0][group] as unknown as Record<string, unknown>;
+      delete groupObj[sampleMissingKey[group]];
+      const res = validateFmPack(candidate);
+      expect(res.valid).toBe(false);
+      expect(
+        res.errors.some((e) =>
+          e.includes(`players[0].${group}.${sampleMissingKey[group]}`),
+        ),
+      ).toBe(true);
+    }
+
+    // 3. Complete FmPackPlayer with out-of-range value warns in validateFmPack and clamps cleanly in applyPackToWorld
+    const clampedPack: FmPackV1 = {
+      ...basePack,
+      source: 'json-full',
+      players: [
+        {
+          ...cloneJson(templatePlayer),
+          clubSlotKey: 'eng-t1-01',
+          technical: {
+            ...templatePlayer.technical,
+            finishing: 25,
+          },
+          hidden: {
+            ...templatePlayer.hidden,
+            consistency: 25,
+          },
+        },
+      ],
+    };
+    const validRes = validateFmPack(clampedPack);
+    expect(validRes.valid).toBe(true);
+    expect(validRes.warnings.some((w) => w.includes('technical.finishing'))).toBe(true);
+    expect(validRes.warnings.some((w) => w.includes('hidden.consistency'))).toBe(true);
+
+    const { world } = applyPackToWorld(clampedPack, 101);
+    const imported = world.players.find((p) => p.name === templatePlayer.name)!;
+    expect(imported.technical.finishing).toBe(20);
+    expect(imported.hidden.consistency).toBe(20);
+  });
 });

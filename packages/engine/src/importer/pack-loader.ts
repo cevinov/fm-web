@@ -19,7 +19,11 @@ import type {
   PackValidationResult,
   SparsePlayerInput,
 } from '../types/pack.js';
-import { generatePersonName, generateStarterWorld } from '../world/generator.js';
+import {
+  generateAttributesForPlayer,
+  generatePersonName,
+  generateStarterWorld,
+} from '../world/generator.js';
 import { TOP_FIVE_PYRAMIDS } from '../world/pyramids.js';
 import {
   buildPlayerRecord,
@@ -57,6 +61,85 @@ const PADDING_OUTFIELD_POSITIONS: readonly PositionCode[] = [
   'MC',
 ];
 
+const TECHNICAL_KEY_MAP: Record<keyof PlayerTechnicalAttrs, true> = {
+  corners: true,
+  crossing: true,
+  dribbling: true,
+  finishing: true,
+  firstTouch: true,
+  freeKickTaking: true,
+  heading: true,
+  longShots: true,
+  longThrows: true,
+  marking: true,
+  passing: true,
+  penaltyTaking: true,
+  tackling: true,
+  technique: true,
+};
+
+const MENTAL_KEY_MAP: Record<keyof PlayerMentalAttrs, true> = {
+  aggression: true,
+  anticipation: true,
+  bravery: true,
+  composure: true,
+  concentration: true,
+  decisions: true,
+  determination: true,
+  flair: true,
+  leadership: true,
+  offTheBall: true,
+  positioning: true,
+  teamwork: true,
+  vision: true,
+  workRate: true,
+};
+
+const PHYSICAL_KEY_MAP: Record<keyof PlayerPhysicalAttrs, true> = {
+  acceleration: true,
+  agility: true,
+  balance: true,
+  jumpingReach: true,
+  naturalFitness: true,
+  pace: true,
+  stamina: true,
+  strength: true,
+};
+
+const GK_KEY_MAP: Record<keyof PlayerGkAttrs, true> = {
+  aerialReach: true,
+  commandOfArea: true,
+  communication: true,
+  eccentricity: true,
+  firstTouch: true,
+  handling: true,
+  kicking: true,
+  oneOnOnes: true,
+  reflexes: true,
+  rushingOut: true,
+};
+
+const HIDDEN_KEY_MAP: Record<keyof PlayerHiddenAttrs, true> = {
+  ca: true,
+  pa: true,
+  consistency: true,
+  importantMatches: true,
+  injuryProneness: true,
+  professionalism: true,
+  ambition: true,
+  loyalty: true,
+  temperament: true,
+  adaptability: true,
+};
+
+const REQUIRED_TECHNICAL_KEYS = Object.keys(
+  TECHNICAL_KEY_MAP,
+) as Array<keyof PlayerTechnicalAttrs>;
+const REQUIRED_MENTAL_KEYS = Object.keys(MENTAL_KEY_MAP) as Array<keyof PlayerMentalAttrs>;
+const REQUIRED_PHYSICAL_KEYS = Object.keys(PHYSICAL_KEY_MAP) as Array<keyof PlayerPhysicalAttrs>;
+const REQUIRED_GK_KEYS = Object.keys(GK_KEY_MAP) as Array<keyof PlayerGkAttrs>;
+const REQUIRED_HIDDEN_KEYS = Object.keys(HIDDEN_KEY_MAP) as Array<keyof PlayerHiddenAttrs>;
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -64,8 +147,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function checkNumericGroup(
   group: unknown,
   label: string,
-  min: number,
-  max: number,
+  requiredKeys: readonly string[],
+  maxForKey: (key: string) => number,
   errors: string[],
   warnings: string[],
 ): void {
@@ -73,11 +156,19 @@ function checkNumericGroup(
     errors.push(`${label} must be an object.`);
     return;
   }
+  for (const key of requiredKeys) {
+    if (!Object.prototype.hasOwnProperty.call(group, key) || group[key] === undefined) {
+      errors.push(`${label}.${key} is required.`);
+    }
+  }
   for (const [key, val] of Object.entries(group)) {
     if (typeof val !== 'number' || !Number.isFinite(val)) {
       errors.push(`${label}.${key} must be a finite number.`);
-    } else if (val < min || val > max) {
-      warnings.push(`${label}.${key}=${val} is outside [${min}, ${max}] and will be clamped.`);
+    } else {
+      const max = maxForKey(key);
+      if (val < 1 || val > max) {
+        warnings.push(`${label}.${key}=${val} is outside [1, ${max}] and will be clamped.`);
+      }
     }
   }
 }
@@ -161,34 +252,56 @@ export function validateFmPack(input: unknown): PackValidationResult {
       if (typeof rawPlayer.age !== 'number' || !Number.isFinite(rawPlayer.age)) {
         errors.push(`players[${idx}].age must be a finite number.`);
       }
-      checkNumericGroup(rawPlayer.positions, `players[${idx}].positions`, 1, 20, errors, warnings);
-      checkNumericGroup(rawPlayer.technical, `players[${idx}].technical`, 1, 20, errors, warnings);
-      checkNumericGroup(rawPlayer.mental, `players[${idx}].mental`, 1, 20, errors, warnings);
-      checkNumericGroup(rawPlayer.physical, `players[${idx}].physical`, 1, 20, errors, warnings);
+      const maxTwenty = (): number => 20;
+      const maxHidden = (key: string): number => (key === 'ca' || key === 'pa' ? 200 : 20);
       checkNumericGroup(
-        rawPlayer.goalkeeping,
-        `players[${idx}].goalkeeping`,
-        1,
-        20,
+        rawPlayer.positions,
+        `players[${idx}].positions`,
+        POSITION_CODES,
+        maxTwenty,
         errors,
         warnings,
       );
-      if (!isPlainObject(rawPlayer.hidden)) {
-        errors.push(`players[${idx}].hidden must be an object.`);
-      } else {
-        for (const [key, val] of Object.entries(rawPlayer.hidden)) {
-          if (typeof val !== 'number' || !Number.isFinite(val)) {
-            errors.push(`players[${idx}].hidden.${key} must be a finite number.`);
-          } else {
-            const maxBound = key === 'ca' || key === 'pa' ? 200 : 20;
-            if (val < 1 || val > maxBound) {
-              warnings.push(
-                `players[${idx}].hidden.${key}=${val} is outside [1, ${maxBound}] and will be clamped.`,
-              );
-            }
-          }
-        }
-      }
+      checkNumericGroup(
+        rawPlayer.technical,
+        `players[${idx}].technical`,
+        REQUIRED_TECHNICAL_KEYS,
+        maxTwenty,
+        errors,
+        warnings,
+      );
+      checkNumericGroup(
+        rawPlayer.mental,
+        `players[${idx}].mental`,
+        REQUIRED_MENTAL_KEYS,
+        maxTwenty,
+        errors,
+        warnings,
+      );
+      checkNumericGroup(
+        rawPlayer.physical,
+        `players[${idx}].physical`,
+        REQUIRED_PHYSICAL_KEYS,
+        maxTwenty,
+        errors,
+        warnings,
+      );
+      checkNumericGroup(
+        rawPlayer.goalkeeping,
+        `players[${idx}].goalkeeping`,
+        REQUIRED_GK_KEYS,
+        maxTwenty,
+        errors,
+        warnings,
+      );
+      checkNumericGroup(
+        rawPlayer.hidden,
+        `players[${idx}].hidden`,
+        REQUIRED_HIDDEN_KEYS,
+        maxHidden,
+        errors,
+        warnings,
+      );
     });
   }
 
@@ -236,38 +349,64 @@ export function validateFmPack(input: unknown): PackValidationResult {
   };
 }
 
-function clampAttrRecord<T extends { [K in keyof T]: number }>(raw: T): T {
-  const out = { ...raw };
-  for (const key of Object.keys(raw) as Array<keyof T>) {
-    out[key] = clampAttr(raw[key]) as T[keyof T];
+function safeAttr(value: unknown, fallback = 10): number {
+  return typeof value === 'number' && Number.isFinite(value) ? clampAttr(value) : fallback;
+}
+
+function clampAttrRecord<T extends { [K in keyof T]: number }>(
+  raw: Partial<T> | undefined,
+  requiredKeys: readonly (keyof T)[],
+  getFallback: () => T,
+): T {
+  const out = {} as T;
+  const source = isPlainObject(raw) ? (raw as Record<string, unknown>) : {};
+  let fallback: T | null = null;
+  for (const key of requiredKeys) {
+    const val = source[key as string];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      out[key] = clampAttr(val) as T[keyof T];
+    } else {
+      fallback ??= getFallback();
+      out[key] = fallback[key];
+    }
   }
   return out;
 }
 
-function sanitizeHiddenAttrs(raw: PlayerHiddenAttrs): PlayerHiddenAttrs {
-  const ca = Number.isFinite(raw.ca) ? Math.max(1, Math.min(200, Math.round(raw.ca))) : 110;
-  const paRaw = Number.isFinite(raw.pa) ? Math.max(1, Math.min(200, Math.round(raw.pa))) : ca;
+function sanitizeHiddenAttrs(raw: Partial<PlayerHiddenAttrs> | undefined): PlayerHiddenAttrs {
+  const source = isPlainObject(raw) ? (raw as Record<string, unknown>) : {};
+  const caVal = source.ca;
+  const paVal = source.pa;
+  const ca =
+    typeof caVal === 'number' && Number.isFinite(caVal)
+      ? Math.max(1, Math.min(200, Math.round(caVal)))
+      : 110;
+  const paRaw =
+    typeof paVal === 'number' && Number.isFinite(paVal)
+      ? Math.max(1, Math.min(200, Math.round(paVal)))
+      : ca;
   return {
     ca,
     pa: Math.max(ca, paRaw),
-    consistency: clampAttr(raw.consistency),
-    importantMatches: clampAttr(raw.importantMatches),
-    injuryProneness: clampAttr(raw.injuryProneness),
-    professionalism: clampAttr(raw.professionalism),
-    ambition: clampAttr(raw.ambition),
-    loyalty: clampAttr(raw.loyalty),
-    temperament: clampAttr(raw.temperament),
-    adaptability: clampAttr(raw.adaptability),
+    consistency: safeAttr(source.consistency),
+    importantMatches: safeAttr(source.importantMatches),
+    injuryProneness: safeAttr(source.injuryProneness),
+    professionalism: safeAttr(source.professionalism),
+    ambition: safeAttr(source.ambition),
+    loyalty: safeAttr(source.loyalty),
+    temperament: safeAttr(source.temperament),
+    adaptability: safeAttr(source.adaptability),
   };
 }
 
 function sanitizePositionsMap(
-  raw: Record<PositionCode, number> | undefined,
+  raw: Partial<Record<PositionCode, number>> | undefined,
   primary: PositionCode,
 ): Record<PositionCode, number> {
+  const source = isPlainObject(raw) ? (raw as Record<string, unknown>) : {};
   const result = {} as Record<PositionCode, number>;
   for (const code of POSITION_CODES) {
-    result[code] = code === primary ? 20 : clampAttr(raw?.[code] ?? 2);
+    result[code] = code === primary ? 20 : safeAttr(source[code], 2);
   }
   return result;
 }
@@ -280,6 +419,18 @@ function convertPackPlayerToDomain(
 ): Player {
   const primaryPosition = sanitizePositionCode(fp.primaryPosition) ?? 'MC';
   const age = Number.isFinite(fp.age) ? Math.max(15, Math.min(45, Math.round(fp.age))) : 24;
+  const hidden = sanitizeHiddenAttrs(fp.hidden);
+  let fallbackCache: ReturnType<typeof generateAttributesForPlayer> | null = null;
+  const getFallback = (): ReturnType<typeof generateAttributesForPlayer> => {
+    fallbackCache ??= generateAttributesForPlayer(
+      primaryPosition,
+      hidden.ca,
+      hidden.pa,
+      age,
+      rng.fork(999),
+    );
+    return fallbackCache;
+  };
 
   return buildPlayerRecord({
     id: fp.id,
@@ -292,11 +443,15 @@ function convertPackPlayerToDomain(
     preferredFoot: fp.preferredFoot,
     primaryPosition,
     positions: sanitizePositionsMap(fp.positions, primaryPosition),
-    technical: clampAttrRecord(fp.technical),
-    mental: clampAttrRecord(fp.mental),
-    physical: clampAttrRecord(fp.physical),
-    goalkeeping: clampAttrRecord(fp.goalkeeping),
-    hidden: sanitizeHiddenAttrs(fp.hidden),
+    technical: clampAttrRecord(fp.technical, REQUIRED_TECHNICAL_KEYS, () => getFallback().technical),
+    mental: clampAttrRecord(fp.mental, REQUIRED_MENTAL_KEYS, () => getFallback().mental),
+    physical: clampAttrRecord(fp.physical, REQUIRED_PHYSICAL_KEYS, () => getFallback().physical),
+    goalkeeping: clampAttrRecord(
+      fp.goalkeeping,
+      REQUIRED_GK_KEYS,
+      () => getFallback().goalkeeping,
+    ),
+    hidden,
     marketValueUsd: fp.marketValueUsd,
     wageWeeklyUsd: fp.wageWeeklyUsd,
     contractExpiry: fp.contractExpiry,
