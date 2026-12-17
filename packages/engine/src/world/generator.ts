@@ -311,7 +311,7 @@ const TIER_AGE_RANGE: Record<SquadSlotTier, readonly [number, number]> = {
   YOUTH: [17, 20],
 };
 
-function generatePersonName(nationality: string, rng: SeededRng): { name: string; shortName: string } {
+export function generatePersonName(nationality: string, rng: SeededRng): { name: string; shortName: string } {
   const poolKey = NATION_TO_POOL[nationality] ?? 'England';
   const pool = NAME_POOLS[poolKey];
   const rawFirst = rng.pick(pool.first);
@@ -324,7 +324,7 @@ function generatePersonName(nationality: string, rng: SeededRng): { name: string
   };
 }
 
-function pickPreferredFoot(position: PositionCode, rng: SeededRng): PreferredFoot {
+export function pickPreferredFoot(position: PositionCode, rng: SeededRng): PreferredFoot {
   const roll = rng.next();
   if (position === 'DL' || position === 'WBL' || position === 'ML') {
     if (roll < 0.72) return 'LEFT';
@@ -341,7 +341,7 @@ function pickPreferredFoot(position: PositionCode, rng: SeededRng): PreferredFoo
   return 'BOTH';
 }
 
-function buildPositionsMap(primary: PositionCode, rng: SeededRng): Record<PositionCode, number> {
+export function buildPositionsMap(primary: PositionCode, rng: SeededRng): Record<PositionCode, number> {
   const map = {} as Record<PositionCode, number>;
   const secondary = SECONDARY_POSITIONS[primary];
 
@@ -374,7 +374,7 @@ function getPositionGroup(pos: PositionCode): PositionGroup {
   return 'ST';
 }
 
-function generateAttributesForPlayer(
+export function generateAttributesForPlayer(
   position: PositionCode,
   ca: number,
   pa: number,
@@ -503,7 +503,7 @@ function generateAttributesForPlayer(
   return { technical, mental, physical, goalkeeping, hidden };
 }
 
-function estimateMarketValueUsd(ca: number, pa: number, age: number, rng: SeededRng): number {
+export function estimateMarketValueUsd(ca: number, pa: number, age: number, rng: SeededRng): number {
   const effectiveAbility = ca * 0.72 + pa * 0.28;
   const ageFactor =
     age <= 21 ? 1.25 : age <= 26 ? 1.15 : age <= 29 ? 0.95 : age <= 32 ? 0.6 : 0.3;
@@ -513,7 +513,7 @@ function estimateMarketValueUsd(ca: number, pa: number, age: number, rng: Seeded
   return Math.round(jittered / step) * step;
 }
 
-function estimateWeeklyWageUsd(ca: number, clubReputation: number, rng: SeededRng): number {
+export function estimateWeeklyWageUsd(ca: number, clubReputation: number, rng: SeededRng): number {
   const tierFactor = 0.45 + Math.pow(Math.max(0, clubReputation - 3500) / 6000, 1.45) * 1.45;
   const raw = Math.pow(Math.max(0.1, ca - 45) / 145, 2.85) * 210_000 * tierFactor;
   const clamped = Math.max(1_500, raw * rng.float(0.85, 1.15));

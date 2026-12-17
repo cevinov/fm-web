@@ -91,3 +91,7 @@ export type {
   PackImportResult,
   PackValidationResult,
 } from './types/pack.js';
+
+export { mapEaFcToFm, synthesizePlayerFromSparse } from './importer/synthesizer.js';
+export { parseEaFcCsvToPack } from './importer/eafc-adapter.js';
+export { applyPackToWorld, validateFmPack } from './importer/pack-loader.js';
