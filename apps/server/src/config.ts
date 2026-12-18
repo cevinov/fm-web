@@ -1,13 +1,18 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_PORT = 7779;
 export const DEFAULT_CURRENCY = 'USD' as const;
 export const DEFAULT_LANGUAGE = 'EN' as const;
 
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_WEB_DIST_DIR = path.resolve(MODULE_DIR, '../../web/dist');
+
 export interface ServerConfig {
   port: number;
   host: string;
   dataDir: string;
+  webDistDir: string | null;
   adminUser?: string;
   adminPass?: string;
   currency: typeof DEFAULT_CURRENCY;
@@ -33,6 +38,17 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     overrides.dataDir ?? process.env.DATA_DIR ?? path.resolve(process.cwd(), 'data'),
   );
 
+  let webDistDir: string | null;
+  if (overrides.webDistDir === null) {
+    webDistDir = null;
+  } else if (overrides.webDistDir !== undefined) {
+    webDistDir = path.resolve(overrides.webDistDir);
+  } else if (process.env.WEB_DIST_DIR?.trim()) {
+    webDistDir = path.resolve(process.env.WEB_DIST_DIR.trim());
+  } else {
+    webDistDir = DEFAULT_WEB_DIST_DIR;
+  }
+
   const adminUser = overrides.adminUser ?? (process.env.FM_ADMIN_USER?.trim() || undefined);
   const adminPass = overrides.adminPass ?? (process.env.FM_ADMIN_PASS || undefined);
 
@@ -40,6 +56,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     port,
     host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
     dataDir,
+    webDistDir,
     adminUser,
     adminPass,
     currency: DEFAULT_CURRENCY,

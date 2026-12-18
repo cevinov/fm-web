@@ -1,6 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyMultipart from '@fastify/multipart';
+import fastifyStatic from '@fastify/static';
+import fastifyWebsocket from '@fastify/websocket';
 import { loadConfig, type ServerConfig } from './config.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { openMetaDb, type MetaDb } from './db/meta-db.js';
@@ -9,6 +13,7 @@ import { closeSaveDbHandles } from './db/save-db.js';
 import { registerGameRoutes } from './routes/game.js';
 import { registerPackRoutes } from './routes/packs.js';
 import { registerSaveRoutes } from './routes/saves.js';
+import { registerMatchWsRoutes } from './ws/match-ws.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -17,10 +22,19 @@ declare module 'fastify' {
   }
 }
 
+function isApiOrWsPath(urlPath: string): boolean {
+  return (
+    urlPath === '/api' ||
+    urlPath.startsWith('/api/') ||
+    urlPath === '/ws' ||
+    urlPath.startsWith('/ws/')
+  );
+}
+
 /**
  * Builds and configures the Fastify server instance with personal auth,
  * login rate limiting, real-world pack ingestion, per-save SQLite management,
- * and Milestone 1 game REST routes.
+ * Milestone 1 game REST routes, live match WebSocket host, and optional SPA static hosting.
  */
 export async function buildApp(
   configOverrides: Partial<ServerConfig> = {},
@@ -49,6 +63,7 @@ export async function buildApp(
       files: 1,
     },
   });
+  await app.register(fastifyWebsocket);
 
   app.addContentTypeParser('text/csv', { parseAs: 'string' }, (_req, body, done) => {
     done(null, body);
@@ -76,6 +91,30 @@ export async function buildApp(
   registerPackRoutes(app, metaDb, config);
   registerSaveRoutes(app, metaDb, config);
   registerGameRoutes(app, metaDb, config);
+  registerMatchWsRoutes(app, metaDb, config);
+
+  const webDistDir = config.webDistDir;
+  if (webDistDir && fs.existsSync(webDistDir) && fs.statSync(webDistDir).isDirectory()) {
+    const hasIndexHtml = fs.existsSync(path.join(webDistDir, 'index.html'));
+
+    await app.register(fastifyStatic, {
+      root: webDistDir,
+      prefix: '/',
+      allowedPath: (pathName) => !isApiOrWsPath(pathName),
+    });
+
+    app.setNotFoundHandler((req, reply) => {
+      const pathname = req.url.split('?')[0];
+      if (
+        hasIndexHtml &&
+        (req.method === 'GET' || req.method === 'HEAD') &&
+        !isApiOrWsPath(pathname)
+      ) {
+        return reply.sendFile('index.html');
+      }
+      return reply.code(404).send({ error: 'Not found' });
+    });
+  }
 
   return app;
 }

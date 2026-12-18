@@ -130,7 +130,7 @@ export { LiveMatchSession, HIGHLIGHT_RING_TICKS } from './match/engine.js';
 export type { LiveMatchInit } from './match/engine.js';
 export { resolveBackgroundMatch } from './match/ai-resolver.js';
 export type { BackgroundMatchInput } from './match/ai-resolver.js';
-export { computeLeagueTable, rolloverSeason } from './season/standings.js';
+export { computeLeagueTable, resolveEligibleMatchTactic, rolloverSeason } from './season/standings.js';
 export type {
   LeagueTableOptions,
   SeasonClubTransfer,
