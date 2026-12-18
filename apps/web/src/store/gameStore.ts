@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { InboxMessage, League, Nation } from '@fm-web/engine';
+import type { Club, InboxMessage, League, Nation, Player, Tactic } from '@fm-web/engine';
 import {
   apiClient,
   ApiError,
@@ -68,6 +68,16 @@ export interface GameStoreState {
   competitionDetails: CompetitionDetailsResponse | null;
   competitionsLoading: boolean;
 
+  squadPlayers: Player[];
+  squadClub: Club | null;
+  squadTactic: Tactic | null;
+  squadLoading: boolean;
+  selectedPlayerId: string | null;
+  selectedPlayerProfile: Player | null;
+  selectedPlayerClub: Club | null;
+  playerProfileLoading: boolean;
+  tacticSaving: boolean;
+
   isContinuing: boolean;
   checkpointSaving: boolean;
   statusBanner: { kind: 'info' | 'success' | 'warning' | 'error'; text: string } | null;
@@ -102,6 +112,10 @@ export interface GameStoreState {
 
   loadCompetitions: () => Promise<void>;
   selectLeague: (leagueId: string) => Promise<void>;
+
+  loadSquad: (clubId?: string) => Promise<void>;
+  selectPlayer: (playerId: string | null) => Promise<void>;
+  saveTactic: (tactic: Tactic) => Promise<Tactic | null>;
 
   continueGame: () => Promise<void>;
   createQuickCheckpoint: () => Promise<void>;
@@ -159,13 +173,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   competitionDetails: null,
   competitionsLoading: false,
 
+  squadPlayers: [],
+  squadClub: null,
+  squadTactic: null,
+  squadLoading: false,
+  selectedPlayerId: null,
+  selectedPlayerProfile: null,
+  selectedPlayerClub: null,
+  playerProfileLoading: false,
+  tacticSaving: false,
+
   isContinuing: false,
   checkpointSaving: false,
   statusBanner: null,
 
   clearStatusBanner: () => set({ statusBanner: null }),
 
-  setActiveTab: (tab) => set({ activeTab: tab }),
+  setActiveTab: (tab) =>
+    set({
+      activeTab: tab,
+      selectedPlayerId: null,
+      selectedPlayerProfile: null,
+      selectedPlayerClub: null,
+    }),
 
   openSaveManager: () => set({ showSaveManager: true }),
 
@@ -301,6 +331,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         competitionsLeagues: [],
         selectedLeagueId: null,
         competitionDetails: null,
+        squadPlayers: [],
+        squadClub: null,
+        squadTactic: null,
+        squadLoading: false,
+        selectedPlayerId: null,
+        selectedPlayerProfile: null,
+        selectedPlayerClub: null,
+        playerProfileLoading: false,
+        tacticSaving: false,
         statusBanner: null,
       }));
     }
@@ -325,6 +364,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       dashboardLoading: true,
       selectedLeagueId: null,
       competitionDetails: null,
+      squadPlayers: [],
+      squadClub: null,
+      squadTactic: null,
+      selectedPlayerId: null,
+      selectedPlayerProfile: null,
+      selectedPlayerClub: null,
       statusBanner: null,
     });
     await Promise.all([get().refreshDashboard(saveId), get().loadInbox()]);
@@ -354,6 +399,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         saves: s.saves.filter((item) => item.id !== saveId),
         activeSaveId: isCurrent ? null : s.activeSaveId,
         dashboard: isCurrent ? null : s.dashboard,
+        squadPlayers: isCurrent ? [] : s.squadPlayers,
+        squadClub: isCurrent ? null : s.squadClub,
+        squadTactic: isCurrent ? null : s.squadTactic,
+        selectedPlayerId: isCurrent ? null : s.selectedPlayerId,
+        selectedPlayerProfile: isCurrent ? null : s.selectedPlayerProfile,
+        selectedPlayerClub: isCurrent ? null : s.selectedPlayerClub,
         showSaveManager: isCurrent ? true : s.showSaveManager,
         statusBanner: { kind: 'info', text: 'Career save deleted.' },
       }));
@@ -499,6 +550,103 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 
+  loadSquad: async (clubId) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return;
+    set({ squadLoading: true });
+    try {
+      const res = await apiClient.getSquad(saveId, clubId);
+      const isUserClub = !clubId || res.clubId === get().dashboard?.club.id;
+      set((s) => ({
+        squadPlayers: res.players,
+        squadClub: res.club,
+        squadTactic: res.tactic,
+        squadLoading: false,
+        dashboard:
+          isUserClub && s.dashboard
+            ? {
+                ...s.dashboard,
+                tactic: res.tactic,
+              }
+            : s.dashboard,
+      }));
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        squadLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+    }
+  },
+
+  selectPlayer: async (playerId) => {
+    if (!playerId) {
+      set({
+        selectedPlayerId: null,
+        selectedPlayerProfile: null,
+        selectedPlayerClub: null,
+        playerProfileLoading: false,
+      });
+      return;
+    }
+
+    const cached = get().squadPlayers.find((p) => p.id === playerId) ?? null;
+    const cachedClub = get().squadClub ?? get().dashboard?.club ?? null;
+    if (cached) {
+      set({
+        selectedPlayerId: playerId,
+        selectedPlayerProfile: cached,
+        selectedPlayerClub: cachedClub,
+        playerProfileLoading: false,
+      });
+      return;
+    }
+
+    const saveId = get().activeSaveId;
+    if (!saveId) return;
+    set({ selectedPlayerId: playerId, playerProfileLoading: true });
+    try {
+      const res = await apiClient.getPlayerProfile(saveId, playerId);
+      set({
+        selectedPlayerProfile: res.player,
+        selectedPlayerClub: res.club,
+        playerProfileLoading: false,
+      });
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        playerProfileLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+    }
+  },
+
+  saveTactic: async (tactic) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ tacticSaving: true });
+    try {
+      const res = await apiClient.saveTactics(saveId, tactic);
+      set((s) => ({
+        squadTactic: res.tactic,
+        tacticSaving: false,
+        dashboard: s.dashboard ? { ...s.dashboard, tactic: res.tactic } : null,
+        statusBanner: {
+          kind: 'success',
+          text: `Tactics saved (${res.tactic.formation} · ${res.tactic.mentality.replace(/_/g, ' ')}).`,
+        },
+      }));
+      return res.tactic;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        tacticSaving: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
   continueGame: async () => {
     const saveId = get().activeSaveId;
     if (!saveId || get().isContinuing) return;
@@ -526,6 +674,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
       if (get().activeTab === 'competitions' && get().selectedLeagueId) {
         await get().selectLeague(get().selectedLeagueId!);
+      }
+      if (get().activeTab === 'squad' || get().activeTab === 'tactics') {
+        await get().loadSquad();
+      } else {
+        set({
+          squadPlayers: [],
+          squadTactic: null,
+          selectedPlayerId: null,
+          selectedPlayerProfile: null,
+        });
       }
 
       if (res.rolledOver) {
@@ -606,6 +764,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         if (get().selectedLeagueId) {
           await get().selectLeague(get().selectedLeagueId!);
         }
+        if (get().activeTab === 'squad' || get().activeTab === 'tactics') {
+          await get().loadSquad();
+        } else {
+          set({
+            squadPlayers: [],
+            squadTactic: null,
+            selectedPlayerId: null,
+            selectedPlayerProfile: null,
+          });
+        }
       }
       set({
         statusBanner: {
@@ -639,6 +807,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedLeagueId: null,
       competitionDetails: null,
       competitionsLoading: false,
+      squadPlayers: [],
+      squadClub: null,
+      squadTactic: null,
+      squadLoading: false,
+      selectedPlayerId: null,
+      selectedPlayerProfile: null,
+      selectedPlayerClub: null,
+      playerProfileLoading: false,
+      tacticSaving: false,
       isContinuing: false,
       checkpointSaving: false,
       statusBanner: null,

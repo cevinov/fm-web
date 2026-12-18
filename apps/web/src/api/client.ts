@@ -4,6 +4,7 @@ import type {
   InboxMessage,
   League,
   Nation,
+  Player,
   StandingRow,
   Tactic,
 } from '@fm-web/engine';
@@ -155,6 +156,18 @@ export interface CompetitionDetailsResponse {
   seasonYear: number;
   currentDate: string;
   userClubId: string;
+}
+
+export interface SquadResponse {
+  clubId: string;
+  club: Club;
+  players: Player[];
+  tactic: Tactic;
+}
+
+export interface PlayerProfileResponse {
+  player: Player;
+  club: Club | null;
 }
 
 export interface ContinueResponse {
@@ -421,6 +434,28 @@ export const apiClient = {
     return requestJson<CompetitionDetailsResponse>(
       `/api/saves/${encodeURIComponent(saveId)}/competitions/${encodeURIComponent(leagueId)}`,
     );
+  },
+
+  getSquad(saveId: string, clubId?: string): Promise<SquadResponse> {
+    const query = clubId ? `?clubId=${encodeURIComponent(clubId)}` : '';
+    return requestJson<SquadResponse>(`/api/saves/${encodeURIComponent(saveId)}/squad${query}`);
+  },
+
+  getPlayerProfile(saveId: string, playerId: string): Promise<PlayerProfileResponse> {
+    return requestJson<PlayerProfileResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/players/${encodeURIComponent(playerId)}`,
+    );
+  },
+
+  getTactics(saveId: string): Promise<{ tactic: Tactic }> {
+    return requestJson<{ tactic: Tactic }>(`/api/saves/${encodeURIComponent(saveId)}/tactics`);
+  },
+
+  saveTactics(saveId: string, tactic: Tactic): Promise<{ tactic: Tactic }> {
+    return requestJson<{ tactic: Tactic }>(`/api/saves/${encodeURIComponent(saveId)}/tactics`, {
+      method: 'PUT',
+      body: JSON.stringify(tactic),
+    });
   },
 
   continueGame(saveId: string, maxDays = 7): Promise<ContinueResponse> {

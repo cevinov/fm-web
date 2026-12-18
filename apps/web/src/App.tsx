@@ -1,11 +1,14 @@
 import { useEffect } from 'react';
-import { Shield, Tv, Users } from 'lucide-react';
+import { Tv } from 'lucide-react';
 import { StatusBanner } from './components/common/StatusBanner.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { CompetitionsPage } from './pages/CompetitionsPage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { LoginPage } from './pages/LoginPage.js';
+import { PlayerProfilePage } from './pages/PlayerProfilePage.js';
 import { SaveManagerPage } from './pages/SaveManagerPage.js';
+import { SquadPage } from './pages/SquadPage.js';
+import { TacticsPage } from './pages/TacticsPage.js';
 import { useGameStore } from './store/gameStore.js';
 
 /**
@@ -23,9 +26,14 @@ export function App() {
   const isContinuing = useGameStore((s) => s.isContinuing);
   const checkpointSaving = useGameStore((s) => s.checkpointSaving);
   const statusBanner = useGameStore((s) => s.statusBanner);
+  const selectedPlayerId = useGameStore((s) => s.selectedPlayerId);
+  const selectedPlayerProfile = useGameStore((s) => s.selectedPlayerProfile);
+  const selectedPlayerClub = useGameStore((s) => s.selectedPlayerClub);
+  const playerProfileLoading = useGameStore((s) => s.playerProfileLoading);
 
   const checkAuth = useGameStore((s) => s.checkAuth);
   const setActiveTab = useGameStore((s) => s.setActiveTab);
+  const selectPlayer = useGameStore((s) => s.selectPlayer);
   const continueGame = useGameStore((s) => s.continueGame);
   const openSaveManager = useGameStore((s) => s.openSaveManager);
   const createQuickCheckpoint = useGameStore((s) => s.createQuickCheckpoint);
@@ -110,39 +118,22 @@ export function App() {
       {activeTab === 'competitions' ? <CompetitionsPage /> : null}
 
       {activeTab === 'squad' ? (
-        <section className="fm-panel rounded-lg p-6 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
-            <Users className="h-4 w-4 text-emerald-400" />
-            <span>Squad Management — {clubName}</span>
+        selectedPlayerId && selectedPlayerProfile ? (
+          <PlayerProfilePage
+            player={selectedPlayerProfile}
+            club={selectedPlayerClub ?? dashboard?.club ?? null}
+            onBack={() => void selectPlayer(null)}
+          />
+        ) : selectedPlayerId && playerProfileLoading ? (
+          <div className="fm-panel rounded-lg p-8 text-center text-xs text-slate-400">
+            Loading player dossier...
           </div>
-          <p className="text-xs text-slate-300">
-            Active Save: <span className="fm-tabular font-semibold">{activeSaveId}</span> ·{' '}
-            {dashboard
-              ? `${dashboard.squadSummary.total} players (${dashboard.squadSummary.available} available, ${dashboard.squadSummary.injured} injured, ${dashboard.squadSummary.suspended} suspended)`
-              : 'Loading squad summary...'}
-          </p>
-          <p className="text-xs text-slate-400">
-            Full sortable 46-attribute squad matrix and player profile drawers will be attached here in Task 11.
-          </p>
-        </section>
+        ) : (
+          <SquadPage />
+        )
       ) : null}
 
-      {activeTab === 'tactics' ? (
-        <section className="fm-panel rounded-lg p-6 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
-            <Shield className="h-4 w-4 text-sky-400" />
-            <span>Tactics Board — {clubName}</span>
-          </div>
-          <p className="text-xs text-slate-300">
-            {dashboard?.tactic
-              ? `Formation ${dashboard.tactic.formation} · Mentality ${dashboard.tactic.mentality} · Familiarity ${dashboard.tactic.familiarity}% · ${dashboard.tactic.slots.length} starters / ${dashboard.tactic.benchIds.length} bench`
-              : 'Loading tactic configuration...'}
-          </p>
-          <p className="text-xs text-slate-400">
-            Interactive pitch formation, role/duty selectors, and team instructions editor will be attached here in Task 11.
-          </p>
-        </section>
-      ) : null}
+      {activeTab === 'tactics' ? <TacticsPage /> : null}
 
       {activeTab === 'match' ? (
         <section className="fm-panel rounded-lg p-6 space-y-3">
