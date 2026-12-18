@@ -5,6 +5,7 @@ import { LoginPage } from '../pages/LoginPage.js';
 import { SaveManagerPage } from '../pages/SaveManagerPage.js';
 import { InboxPage } from '../pages/InboxPage.js';
 import { CompetitionsPage } from '../pages/CompetitionsPage.js';
+import { DataGuidePage } from '../pages/DataGuidePage.js';
 import { useGameStore } from '../store/gameStore.js';
 import { apiClient, ApiError } from '../api/client.js';
 import { formatUsd } from '../utils/format.js';
@@ -480,5 +481,29 @@ describe('InboxPage & CompetitionsPage', () => {
     expect(formatUsd(999_500)).toBe('$1.0M');
     expect(formatUsd(999_499)).toBe('$999K');
     expect(formatUsd(-999_600)).toBe('-$1.0M');
+  });
+
+  it('exposes Data Packs Guide in AppShell navigation and renders real-world download links', () => {
+    const onSelectTab = vi.fn();
+    render(
+      <AppShell
+        clubName="Chelsea"
+        primaryColor="#034694"
+        currentDate="2025-08-16"
+        unreadCount={0}
+        activeTab="data-guide"
+        onSelectTab={onSelectTab}
+        onContinue={() => {}}
+      >
+        <DataGuidePage onOpenPackManager={() => {}} />
+      </AppShell>,
+    );
+
+    const guideBtn = screen.getByRole('button', { name: /data packs guide/i });
+    fireEvent.click(guideBtn);
+    expect(onSelectTab).toHaveBeenCalledWith('data-guide');
+    expect(screen.getByText(/FC 26 \(FIFA 26\) Player Data/i)).toBeTruthy();
+    expect(screen.getByText(/EAFC26 Player Database/i)).toBeTruthy();
+    expect(screen.getByText(/https:\/\/sofifa\.com\//i)).toBeTruthy();
   });
 });

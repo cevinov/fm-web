@@ -10,7 +10,7 @@ import {
   type SaveSummary,
 } from '../api/client.js';
 
-export type NavTab = 'inbox' | 'squad' | 'tactics' | 'competitions' | 'match';
+export type NavTab = 'inbox' | 'squad' | 'tactics' | 'competitions' | 'match' | 'data-guide';
 
 const ACTIVE_SAVE_KEY = 'fm-web:activeSaveId';
 

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   BookmarkPlus,
+  BookOpen,
   Calendar,
   ChevronRight,
   FolderOpen,
@@ -92,6 +93,8 @@ export function AppShell({
   if (isMatchday || activeTab === 'match') {
     navItems.push({ id: 'match', label: 'Match', icon: Tv, highlight: isMatchday });
   }
+
+  navItems.push({ id: 'data-guide', label: 'Data Packs Guide', icon: BookOpen });
 
   const handleNavClick = (tab: NavTab) => {
     onSelectTab(tab);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Download,
@@ -23,6 +24,7 @@ import { ClubBadge } from '../components/common/ClubBadge.js';
 import { StatusBanner } from '../components/common/StatusBanner.js';
 import { PackManagerPanel } from '../components/saves/PackManagerPanel.js';
 import { SaveCheckpointsPanel } from '../components/saves/SaveCheckpointsPanel.js';
+import { DataGuidePage } from './DataGuidePage.js';
 
 /**
  * Career Save Manager, Database Pack Manager, and New Career Launch workflow.
@@ -41,6 +43,7 @@ export function SaveManagerPage() {
   const clearStatusBanner = useGameStore((s) => s.clearStatusBanner);
   const logout = useGameStore((s) => s.logout);
 
+  const [hubView, setHubView] = useState<'hub' | 'guide'>('hub');
   const [expandedCheckpointsSaveId, setExpandedCheckpointsSaveId] = useState<string | null>(null);
   const [confirmDeleteSaveId, setConfirmDeleteSaveId] = useState<string | null>(null);
 
@@ -173,6 +176,18 @@ export function SaveManagerPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHubView((v) => (v === 'guide' ? 'hub' : 'guide'))}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                hubView === 'guide'
+                  ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-200'
+                  : 'border-[#2d3c56] bg-[#151c28] text-slate-200 hover:bg-[#1d2638]'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>{hubView === 'guide' ? 'Back to Saves & Packs' : 'Data Packs Guide'}</span>
+            </button>
             {auth.username ? (
               <span className="rounded border border-[#243045] bg-[#151c28] px-2.5 py-1 text-xs text-slate-300">
                 Signed in as <strong className="text-white">{auth.username}</strong>
@@ -199,6 +214,10 @@ export function SaveManagerPage() {
           />
         ) : null}
 
+        {hubView === 'guide' ? (
+          <DataGuidePage onOpenPackManager={() => setHubView('hub')} />
+        ) : (
+        <>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Existing Career Saves */}
           <section className="lg:col-span-6 fm-panel rounded-lg p-4 space-y-3">
@@ -581,6 +600,8 @@ export function SaveManagerPage() {
             </div>
           ) : null}
         </section>
+        </>
+        )}
       </main>
     </div>
   );

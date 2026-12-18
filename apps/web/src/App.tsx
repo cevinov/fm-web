@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { StatusBanner } from './components/common/StatusBanner.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { CompetitionsPage } from './pages/CompetitionsPage.js';
+import { DataGuidePage } from './pages/DataGuidePage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MatchDayPage } from './pages/MatchDayPage.js';
@@ -136,6 +137,8 @@ export function App() {
       {activeTab === 'tactics' ? <TacticsPage /> : null}
 
       {activeTab === 'match' ? <MatchDayPage /> : null}
+
+      {activeTab === 'data-guide' ? <DataGuidePage onOpenPackManager={openSaveManager} /> : null}
     </AppShell>
   );
 }
