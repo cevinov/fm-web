@@ -128,3 +128,13 @@ export {
 export type { BallState, BallStepOutcome, InFlightType } from './match/physics.js';
 export { LiveMatchSession, HIGHLIGHT_RING_TICKS } from './match/engine.js';
 export type { LiveMatchInit } from './match/engine.js';
+export { resolveBackgroundMatch } from './match/ai-resolver.js';
+export type { BackgroundMatchInput } from './match/ai-resolver.js';
+export { computeLeagueTable, rolloverSeason } from './season/standings.js';
+export type {
+  LeagueTableOptions,
+  SeasonClubTransfer,
+  SeasonRolloverResult,
+} from './season/standings.js';
+export { advanceOneDay, applyMatchReportToWorld } from './season/day-tick.js';
+export type { DayTickStopReason, DayTickResult } from './season/day-tick.js';
