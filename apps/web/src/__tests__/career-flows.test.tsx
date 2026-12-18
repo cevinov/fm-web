@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { DEFAULT_TEAM_INSTRUCTIONS } from '@fm-web/engine';
 import { App } from '../App.js';
+import { InboxPage } from '../pages/InboxPage.js';
 import { SaveManagerPage } from '../pages/SaveManagerPage.js';
 import { useGameStore } from '../store/gameStore.js';
 import { apiClient, type DashboardPayload, type SaveSummary } from '../api/client.js';
@@ -424,6 +425,207 @@ describe('Career Creation, Checkpoints & App Shell Flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /go to match/i }));
     await waitFor(() => {
       expect(screen.getByText(/matchday broadcast center/i)).toBeTruthy();
+    });
+  });
+
+  it('keeps the selected message readable in InboxPage when unread-only filter is enabled', async () => {
+    const unreadMsg = {
+      id: 'msg-unread-1',
+      date: '2025-08-12',
+      category: 'BOARD' as const,
+      subject: 'Transfer Budget Approved',
+      body: 'The board has cleared additional USD transfer funds for the upcoming window.',
+      sender: 'Club Chairman',
+      read: false,
+      mandatoryAction: true,
+    };
+
+    useGameStore.setState({
+      activeSaveId: 'save-eng1',
+      dashboard: makeDashboard(),
+      inboxMessages: [unreadMsg],
+      unreadInboxCount: 1,
+      unreadMandatoryCount: 1,
+    });
+
+    vi.spyOn(apiClient, 'getInbox').mockResolvedValue({
+      messages: [unreadMsg],
+      unreadCount: 1,
+      unreadMandatoryCount: 1,
+    });
+    const readSpy = vi.spyOn(apiClient, 'markInboxRead').mockResolvedValue({
+      ok: true,
+      message: { ...unreadMsg, read: true },
+      unreadCount: 0,
+      unreadMandatoryCount: 0,
+    });
+
+    render(<InboxPage />);
+
+    fireEvent.click(screen.getByLabelText(/unread only/i));
+    await waitFor(() => {
+      expect(screen.getByText('Transfer Budget Approved')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText('Transfer Budget Approved'));
+
+    await waitFor(() => {
+      expect(readSpy).toHaveBeenCalledWith('save-eng1', 'msg-unread-1');
+      expect(
+        screen.getByText(/cleared additional usd transfer funds for the upcoming window/i),
+      ).toBeTruthy();
+      expect(screen.getByText(/no inbox items match the selected filter/i)).toBeTruthy();
+    });
+  });
+
+  it('resets selectedPackId and reloads Starter World when the active pack is deleted', async () => {
+    const customPack = {
+      id: 'pack-custom',
+      name: 'Custom Real Pack',
+      format: 'fm-pack-v1',
+      version: '1.0.0',
+      seasonYear: 2025,
+      clubCount: 1,
+      playerCount: 25,
+      warningsCount: 0,
+      fileName: 'pack-custom.json',
+      createdAt: Date.now(),
+    };
+
+    useGameStore.setState({
+      auth: {
+        loading: false,
+        needsSetup: false,
+        authenticated: true,
+        username: 'boss',
+        currency: 'USD',
+        language: 'EN',
+        error: null,
+        retryAfterSeconds: null,
+      },
+      saves: [],
+      packs: [customPack],
+    });
+
+    const engNation = { id: 'nat-eng', code: 'ENG', name: 'England', reputation: 95 };
+    const engLeague = {
+      id: 'league-eng-t1',
+      slotKey: 'eng-t1',
+      nationId: 'nat-eng',
+      name: 'English Premier Division',
+      tier: 1 as const,
+      teamCount: 20,
+      promotionSpots: 0,
+      promotionPlayoffSpots: 0,
+      relegationSpots: 3,
+      relegationPlayoffSpots: 0,
+      reputation: 95,
+    };
+
+    const worldClubsSpy = vi
+      .spyOn(apiClient, 'getWorldClubs')
+      .mockImplementation(async (packId) => {
+        if (packId === 'pack-custom') {
+          return {
+            packId: 'pack-custom',
+            packName: 'Custom Real Pack',
+            seasonYear: 2025,
+            nations: [engNation],
+            leagues: [engLeague],
+            clubs: [
+              {
+                id: 'club-eng-t1-01',
+                slotKey: 'eng-t1-01',
+                name: 'Real Chelsea FC',
+                shortName: 'CHE',
+                nationId: 'nat-eng',
+                leagueId: 'league-eng-t1',
+                primaryColor: '#034694',
+                secondaryColor: '#FFFFFF',
+                reputation: 90,
+                stadiumName: 'Stamford Bridge',
+                stadiumCapacity: 40343,
+                transferBudgetUsd: 135_000_000,
+                wageBudgetWeeklyUsd: 3_400_000,
+                squadSize: 26,
+              },
+            ],
+          };
+        }
+        return {
+          packId: null,
+          packName: null,
+          seasonYear: 2025,
+          nations: [engNation],
+          leagues: [engLeague],
+          clubs: [
+            {
+              id: 'club-eng-t1-01',
+              slotKey: 'eng-t1-01',
+              name: 'West London Blues',
+              shortName: 'WLB',
+              nationId: 'nat-eng',
+              leagueId: 'league-eng-t1',
+              primaryColor: '#034694',
+              secondaryColor: '#FFFFFF',
+              reputation: 88,
+              stadiumName: 'Bridge Arena',
+              stadiumCapacity: 40300,
+              transferBudgetUsd: 120_000_000,
+              wageBudgetWeeklyUsd: 3_000_000,
+              squadSize: 26,
+            },
+          ],
+        };
+      });
+
+    const deletePackSpy = vi.spyOn(apiClient, 'deletePack').mockResolvedValue({
+      ok: true,
+      packId: 'pack-custom',
+    });
+    const createdSave = makeSave({ id: 'save-starter', name: 'Starter Reset' });
+    const createSaveSpy = vi.spyOn(apiClient, 'createSave').mockResolvedValue({
+      saveId: createdSave.id,
+      save: createdSave,
+    });
+    vi.spyOn(apiClient, 'listSaves').mockResolvedValue({ saves: [createdSave] });
+    vi.spyOn(apiClient, 'listPacks').mockResolvedValue({ packs: [] });
+    vi.spyOn(apiClient, 'getDashboard').mockResolvedValue(makeDashboard({ saveId: createdSave.id }));
+    vi.spyOn(apiClient, 'getInbox').mockResolvedValue({
+      messages: [],
+      unreadCount: 0,
+      unreadMandatoryCount: 0,
+    });
+
+    render(<SaveManagerPage />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('West London Blues').length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /use in new career/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText('Real Chelsea FC').length).toBeGreaterThan(0);
+      expect((screen.getByLabelText(/database:/i) as HTMLSelectElement).value).toBe('pack-custom');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /delete pack custom real pack/i }));
+
+    await waitFor(() => {
+      expect(deletePackSpy).toHaveBeenCalledWith('pack-custom');
+      expect(worldClubsSpy).toHaveBeenLastCalledWith(null);
+      expect((screen.getByLabelText(/database:/i) as HTMLSelectElement).value).toBe('');
+      expect(screen.getAllByText('West London Blues').length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /launch career/i }));
+    await waitFor(() => {
+      expect(createSaveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          packId: null,
+          clubSlotKey: 'eng-t1-01',
+        }),
+      );
     });
   });
 });

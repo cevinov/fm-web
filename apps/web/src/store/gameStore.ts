@@ -94,7 +94,7 @@ export interface GameStoreState {
   deleteSave: (saveId: string) => Promise<void>;
 
   uploadPack: (formData: FormData) => Promise<PackUploadResponse>;
-  deletePack: (packId: string) => Promise<void>;
+  deletePack: (packId: string) => Promise<boolean>;
 
   refreshDashboard: (saveId?: string) => Promise<void>;
   loadInbox: (filter?: { category?: string; unreadOnly?: boolean }) => Promise<void>;
@@ -378,9 +378,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         packs: s.packs.filter((p) => p.id !== packId),
         statusBanner: { kind: 'info', text: 'Database pack removed.' },
       }));
+      return true;
     } catch (err) {
       const msg = handleSessionError(err, set);
       set({ statusBanner: { kind: 'error', text: msg } });
+      return false;
     }
   },
 

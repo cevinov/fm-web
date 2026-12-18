@@ -59,6 +59,12 @@ export function SaveManagerPage() {
   const [creatingSave, setCreatingSave] = useState(false);
 
   useEffect(() => {
+    if (selectedPackId && !packs.some((p) => p.id === selectedPackId)) {
+      setSelectedPackId(null);
+    }
+  }, [packs, selectedPackId]);
+
+  useEffect(() => {
     let cancelled = false;
     const loadClubs = async () => {
       setWorldLoading(true);
@@ -335,6 +341,11 @@ export function SaveManagerPage() {
               packs={packs}
               selectedPackId={selectedPackId}
               onSelectPackForNewCareer={(packId) => setSelectedPackId(packId)}
+              onPackDeleted={(packId) => {
+                if (selectedPackId === packId) {
+                  setSelectedPackId(null);
+                }
+              }}
             />
           </div>
         </div>

@@ -7,6 +7,7 @@ interface PackManagerPanelProps {
   packs: PackMeta[];
   selectedPackId: string | null;
   onSelectPackForNewCareer: (packId: string) => void;
+  onPackDeleted?: (packId: string) => void;
 }
 
 /**
@@ -17,6 +18,7 @@ export function PackManagerPanel({
   packs,
   selectedPackId,
   onSelectPackForNewCareer,
+  onPackDeleted,
 }: PackManagerPanelProps) {
   const uploadPack = useGameStore((s) => s.uploadPack);
   const deletePack = useGameStore((s) => s.deletePack);
@@ -86,6 +88,16 @@ export function PackManagerPanel({
       }
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDeletePack = async (packId: string) => {
+    const deleted = await deletePack(packId);
+    if (deleted) {
+      if (uploadResult?.packId === packId) {
+        setUploadResult(null);
+      }
+      onPackDeleted?.(packId);
     }
   };
 
@@ -230,7 +242,17 @@ export function PackManagerPanel({
           <ul className="divide-y divide-[#1e283b] rounded border border-[#243045] bg-[#0b0f17]">
             {packs.map((pack) => {
               const isSelected = selectedPackId === pack.id;
-              return (
+              const handleDeletePack = async (packId: string) => {
+    const deleted = await deletePack(packId);
+    if (deleted) {
+      if (uploadResult?.packId === packId) {
+        setUploadResult(null);
+      }
+      onPackDeleted?.(packId);
+    }
+  };
+
+  return (
                 <li
                   key={pack.id}
                   className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
@@ -268,7 +290,7 @@ export function PackManagerPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void deletePack(pack.id)}
+                      onClick={() => void handleDeletePack(pack.id)}
                       aria-label={`Delete pack ${pack.name}`}
                       className="rounded p-1.5 text-slate-400 hover:bg-rose-950/35 hover:text-rose-300"
                     >

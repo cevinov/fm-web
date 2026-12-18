@@ -84,6 +84,10 @@ export function InboxPage() {
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
 
   useEffect(() => {
+    setSelectedMsgId(null);
+  }, [activeSaveId]);
+
+  useEffect(() => {
     if (!activeSaveId) return;
     void loadInbox({
       category: categoryFilter === 'ALL' ? undefined : categoryFilter,
@@ -101,8 +105,8 @@ export function InboxPage() {
 
   const selectedMessage: InboxMessage | null = useMemo(() => {
     if (!selectedMsgId) return null;
-    return visibleMessages.find((m) => m.id === selectedMsgId) ?? null;
-  }, [visibleMessages, selectedMsgId]);
+    return inboxMessages.find((m) => m.id === selectedMsgId) ?? null;
+  }, [inboxMessages, selectedMsgId]);
 
   const handleSelectMessage = (msg: InboxMessage) => {
     setSelectedMsgId(msg.id);
