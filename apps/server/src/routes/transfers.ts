@@ -222,6 +222,36 @@ function clearOfferInboxMandatoryAction(
   }
 }
 
+function closeCompetingOffersForPlayer(
+  world: WorldSnapshot,
+  winningOfferId: string,
+  playerId: string,
+  userClubId: string,
+  closeRenewals: boolean,
+): void {
+  for (const other of world.transferOffers ?? []) {
+    if (
+      other.id !== winningOfferId &&
+      other.playerId === playerId &&
+      ACTIVE_OFFER_STATUSES.has(other.status)
+    ) {
+      other.status = 'REJECTED';
+      clearOfferInboxMandatoryAction(world, other.id, true);
+    }
+  }
+  if (closeRenewals) {
+    for (const neg of world.contractNegotiations ?? []) {
+      if (
+        neg.clubId === userClubId &&
+        neg.playerId === playerId &&
+        (neg.status === 'OPEN' || neg.status === 'COUNTERED')
+      ) {
+        neg.status = 'WITHDRAWN';
+      }
+    }
+  }
+}
+
 function buildAiBuyerContractTerms(player: Player, buyerClub: Club): ContractTermsProposal {
   const fairWage = computeFairWeeklyWageUsd(player, buyerClub.reputation);
   const years = player.age <= 24 ? 4 : player.age <= 29 ? 3 : 2;
@@ -656,6 +686,7 @@ export function registerTransferRoutes(
         });
         completedLoan = loanRes.loan;
         pendingTransfer = loanRes.pendingTransfer ?? null;
+        closeCompetingOffersForPlayer(world, res.offer.id, res.offer.playerId, userClubId, false);
       }
 
       persistWorldChanges(config.dataDir, safeSaveId, world);
@@ -707,6 +738,55 @@ export function registerTransferRoutes(
 
       const body = parsed.data;
       const userIsBuyer = existing.fromClubId === userClubId;
+
+      if (!userIsBuyer && body.action === 'WITHDRAW') {
+        return reply.code(400).send({
+          error: 'Cannot withdraw an incoming transfer offer; use REJECT to decline the bid.',
+        });
+      }
+
+      // Re-validate player ownership & availability before accepting or countering an open offer
+      if (
+        (body.action === 'ACCEPT' || body.action === 'COUNTER') &&
+        (existing.status === 'NEGOTIATING' || existing.status === 'COUNTERED')
+      ) {
+        const player = world.players.find((p) => p.id === existing.playerId);
+        const hasPending = (world.pendingTransfers ?? []).some(
+          (pt) => pt.playerId === existing.playerId && pt.status === 'PENDING',
+        );
+        let staleReason: string | null = null;
+        if (!player) {
+          staleReason = 'Transfer offer expired because the target player could not be found.';
+        } else if (player.clubId !== existing.toClubId) {
+          staleReason = `Transfer offer expired because ${player.shortName} is no longer at the selling club.`;
+        } else if (player.loanInfo) {
+          staleReason = `Transfer offer expired because ${player.shortName} is currently out on loan.`;
+        } else if (hasPending) {
+          staleReason = `Transfer offer expired because ${player.shortName} already has a pending transfer agreed.`;
+        }
+
+        if (staleReason) {
+          existing.status = 'EXPIRED';
+          existing.negotiationLog.push({
+            round: existing.round,
+            actor: 'AI',
+            action: 'EXPIRED',
+            summary: staleReason,
+            date: world.currentDate,
+          });
+          clearOfferInboxMandatoryAction(world, existing.id, true);
+          for (const neg of world.contractNegotiations ?? []) {
+            if (
+              neg.linkedOfferId === existing.id &&
+              (neg.status === 'OPEN' || neg.status === 'COUNTERED')
+            ) {
+              neg.status = 'EXPIRED';
+            }
+          }
+          persistWorldChanges(config.dataDir, safeSaveId, world);
+          return reply.code(400).send({ error: staleReason, offer: existing });
+        }
+      }
 
       // Enforce FFP Embargo when user is buying (accepting/countering cash transfer or paid loan)
       if (userIsBuyer && (body.action === 'ACCEPT' || body.action === 'COUNTER')) {
@@ -762,6 +842,7 @@ export function registerTransferRoutes(
         });
         completedLoan = loanRes.loan;
         pendingTransfer = loanRes.pendingTransfer ?? null;
+        closeCompetingOffersForPlayer(world, res.offer.id, res.offer.playerId, userClubId, false);
       } else if (
         res.offer.offerType === 'PERMANENT' &&
         res.offer.status === 'ACCEPTED' &&
@@ -789,25 +870,7 @@ export function registerTransferRoutes(
           pendingTransfer = transferRes.pendingTransfer ?? null;
 
           // Close any other competing active offers or open renewal talks for this player
-          for (const other of world.transferOffers ?? []) {
-            if (
-              other.id !== res.offer.id &&
-              other.playerId === res.offer.playerId &&
-              ACTIVE_OFFER_STATUSES.has(other.status)
-            ) {
-              other.status = 'REJECTED';
-              clearOfferInboxMandatoryAction(world, other.id, true);
-            }
-          }
-          for (const neg of world.contractNegotiations ?? []) {
-            if (
-              neg.clubId === userClubId &&
-              neg.playerId === res.offer.playerId &&
-              (neg.status === 'OPEN' || neg.status === 'COUNTERED')
-            ) {
-              neg.status = 'WITHDRAWN';
-            }
-          }
+          closeCompetingOffersForPlayer(world, res.offer.id, res.offer.playerId, userClubId, true);
         }
       }
 
@@ -1190,6 +1253,88 @@ export function registerTransferRoutes(
       }
       if (existing.clubId !== userClubId) {
         return reply.code(403).send({ error: 'You do not have permission to negotiate this contract.' });
+      }
+
+      // Re-validate player ownership & eligibility before submitting/signing a contract offer
+      if (existing.status === 'OPEN' || existing.status === 'COUNTERED') {
+        const targetPlayer = world.players.find((p) => p.id === existing.playerId);
+        const hasPending = (world.pendingTransfers ?? []).some(
+          (pt) => pt.playerId === existing.playerId && pt.status === 'PENDING',
+        );
+        let staleReason: string | null = null;
+
+        if (!targetPlayer) {
+          staleReason = 'Contract talks expired because the player could not be found.';
+        } else if (existing.negotiationType === 'FREE_AGENT') {
+          if (targetPlayer.clubId !== FREE_AGENT_CLUB_ID || hasPending) {
+            staleReason = `Contract talks expired: ${targetPlayer.shortName} is no longer an unattached Free Agent.`;
+          }
+        } else if (existing.negotiationType === 'BOSMAN') {
+          if (
+            targetPlayer.clubId === userClubId ||
+            Boolean(targetPlayer.loanInfo) ||
+            !isBosmanEligible(targetPlayer, world.currentDate, world.pendingTransfers)
+          ) {
+            staleReason = `Contract talks expired: ${targetPlayer.shortName} is no longer eligible for a Bosman pre-contract.`;
+          }
+        } else if (existing.negotiationType === 'RENEWAL') {
+          if (targetPlayer.clubId !== userClubId || Boolean(targetPlayer.loanInfo)) {
+            staleReason = `Contract talks expired: ${targetPlayer.shortName} is no longer permanently contracted to your club.`;
+          }
+        } else {
+          // TRANSFER: either linked offer or loan optional-buy exercise
+          if (existing.linkedOfferId) {
+            const linkedOffer = (world.transferOffers ?? []).find(
+              (o) => o.id === existing.linkedOfferId,
+            );
+            if (
+              !linkedOffer ||
+              linkedOffer.status !== 'CONTRACT_STAGE' ||
+              targetPlayer.clubId !== linkedOffer.toClubId ||
+              Boolean(targetPlayer.loanInfo) ||
+              hasPending
+            ) {
+              staleReason = `Contract talks expired: the transfer offer for ${targetPlayer.shortName} is no longer valid.`;
+            }
+          } else {
+            const activeLoan = (world.activeLoans ?? []).find(
+              (l) =>
+                l.playerId === targetPlayer.id &&
+                l.borrowingClubId === userClubId &&
+                l.status === 'ACTIVE' &&
+                (l.optionalBuyFeeUsd ?? 0) > 0,
+            );
+            if (!activeLoan || hasPending) {
+              staleReason = `Contract talks expired: the loan buy option for ${targetPlayer.shortName} is no longer active.`;
+            }
+          }
+        }
+
+        if (staleReason) {
+          existing.status = 'EXPIRED';
+          existing.negotiationLog.push({
+            round: existing.round,
+            actor: 'AI',
+            action: 'EXPIRED',
+            summary: staleReason,
+            date: world.currentDate,
+          });
+          if (existing.linkedOfferId) {
+            const linkedOffer = (world.transferOffers ?? []).find(
+              (o) => o.id === existing.linkedOfferId,
+            );
+            if (linkedOffer && ACTIVE_OFFER_STATUSES.has(linkedOffer.status)) {
+              linkedOffer.status = 'EXPIRED';
+              clearOfferInboxMandatoryAction(world, linkedOffer.id, true);
+            }
+          }
+          persistWorldChanges(config.dataDir, safeSaveId, world);
+          return reply.code(400).send({
+            error: staleReason,
+            negotiation: existing,
+            signed: false,
+          });
+        }
       }
 
       if (existing.negotiationType === 'TRANSFER') {

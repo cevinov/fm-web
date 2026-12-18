@@ -196,6 +196,13 @@ export function registerFinanceRoutes(
         });
       }
 
+      const availableClubs = findAvailableTakeoverClubs(world, prevClubId);
+      if (!availableClubs.some((c) => c.id === parsed.data.clubId)) {
+        return reply.code(400).send({
+          error: 'Selected club is not currently available for takeover.',
+        });
+      }
+
       const res = takeOverClubAfterSacking(world, parsed.data.clubId);
       if (res.error || !res.club) {
         return reply.code(400).send({

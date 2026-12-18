@@ -850,4 +850,352 @@ describe('Milestone 2 REST API: Transfers, Contracts, Shortlist, Finances & Mana
       await app.close();
     }
   });
+
+  it('8. re-validates stale player ownership/eligibility, closes competing offers on loan accept, blocks seller WITHDRAW, and enforces availableTakeoverClubs', async () => {
+    const { app, cookie, saveId, userClubId } = await setupAuthedSave(tmpDir, 'eng-t1-01', 808);
+    try {
+      const world = loadWorldSnapshot(tmpDir, saveId);
+      const userClub = world.clubs.find((c) => c.id === userClubId)!;
+      userClub.transferBudgetUsd = 150_000_000;
+      userClub.balanceUsd = 200_000_000;
+      userClub.wageBudgetWeeklyUsd = 5_000_000;
+
+      const rivalSet = new Set(userClub.rivalClubIds ?? []);
+      const otherClubs = world.clubs.filter(
+        (c) =>
+          c.id !== userClubId &&
+          !c.isOuterWorld &&
+          !rivalSet.has(c.id) &&
+          c.reputation < userClub.reputation - 400,
+      );
+      const clubA = otherClubs[0]!;
+      const clubB = otherClubs[1]!;
+
+      const freeAgent = world.players.find((p) => p.clubId === FREE_AGENT_CLUB_ID)!;
+      const clubAPlayers = world.players.filter(
+        (p) => p.clubId === clubA.id && p.primaryPosition !== 'GK' && !p.loanInfo,
+      );
+      const staleOfferTarget = clubAPlayers[0]!;
+      const staleTransferNegTarget = clubAPlayers[1]!;
+      const staleBosmanTarget = clubAPlayers[2]!;
+      staleBosmanTarget.contractExpiry = '2025-12-01'; // Bosman-eligible on 2025-07-01
+
+      const ownPlayers = world.players.filter(
+        (p) => p.clubId === userClubId && p.primaryPosition !== 'GK' && !p.loanInfo,
+      );
+      const ownRenewalPlayer = ownPlayers[0]!;
+      const ownLoanPlayer = ownPlayers[1]!;
+
+      // Seed 2 competing incoming AI loan offers for ownLoanPlayer with mandatoryAction inbox items
+      const incomingLoan1Id = 'offer-ai-loan-1';
+      const incomingLoan2Id = 'offer-ai-loan-2';
+      world.transferOffers = [
+        ...(world.transferOffers ?? []),
+        {
+          id: incomingLoan1Id,
+          fromClubId: clubA.id,
+          toClubId: userClubId,
+          playerId: ownLoanPlayer.id,
+          offerType: 'LOAN',
+          upfrontFeeUsd: 0,
+          installments: null,
+          bonuses: {},
+          sellOnPct: 0,
+          loanWageSplitPct: 100,
+          monthlyLoanFeeUsd: 0,
+          optionalBuyFeeUsd: null,
+          mandatoryBuyFeeUsd: null,
+          loanEndDate: '2026-06-30',
+          status: 'NEGOTIATING',
+          round: 1,
+          patience: 90,
+          lastActor: 'AI',
+          negotiationLog: [
+            { round: 1, actor: 'AI', action: 'INITIAL_OFFER', summary: 'Loan offer 1', date: world.currentDate },
+          ],
+          askingPriceUsd: null,
+          expiresDate: '2025-07-10',
+          createdDate: world.currentDate,
+        },
+        {
+          id: incomingLoan2Id,
+          fromClubId: clubB.id,
+          toClubId: userClubId,
+          playerId: ownLoanPlayer.id,
+          offerType: 'LOAN',
+          upfrontFeeUsd: 0,
+          installments: null,
+          bonuses: {},
+          sellOnPct: 0,
+          loanWageSplitPct: 80,
+          monthlyLoanFeeUsd: 0,
+          optionalBuyFeeUsd: null,
+          mandatoryBuyFeeUsd: null,
+          loanEndDate: '2026-06-30',
+          status: 'NEGOTIATING',
+          round: 1,
+          patience: 90,
+          lastActor: 'AI',
+          negotiationLog: [
+            { round: 1, actor: 'AI', action: 'INITIAL_OFFER', summary: 'Loan offer 2', date: world.currentDate },
+          ],
+          askingPriceUsd: null,
+          expiresDate: '2025-07-10',
+          createdDate: world.currentDate,
+        },
+      ];
+      world.inbox = [
+        {
+          id: 'inbox-loan-1',
+          date: world.currentDate,
+          category: 'TRANSFER',
+          subject: 'Loan Offer 1',
+          body: 'Offer 1',
+          sender: 'Director of Football',
+          read: false,
+          mandatoryAction: true,
+          relatedOfferId: incomingLoan1Id,
+        },
+        {
+          id: 'inbox-loan-2',
+          date: world.currentDate,
+          category: 'TRANSFER',
+          subject: 'Loan Offer 2',
+          body: 'Offer 2',
+          sender: 'Director of Football',
+          read: false,
+          mandatoryAction: true,
+          relatedOfferId: incomingLoan2Id,
+        },
+        ...world.inbox,
+      ];
+
+      // Seed a COUNTERED outgoing offer & a CONTRACT_STAGE offer for stale-ownership tests
+      const staleCounteredOfferId = 'offer-stale-countered';
+      const staleContractOfferId = 'offer-stale-contract-stage';
+      world.transferOffers.push(
+        {
+          id: staleCounteredOfferId,
+          fromClubId: userClubId,
+          toClubId: clubA.id,
+          playerId: staleOfferTarget.id,
+          offerType: 'PERMANENT',
+          upfrontFeeUsd: 5_000_000,
+          installments: null,
+          bonuses: {},
+          sellOnPct: 0,
+          loanWageSplitPct: null,
+          monthlyLoanFeeUsd: null,
+          optionalBuyFeeUsd: null,
+          mandatoryBuyFeeUsd: null,
+          loanEndDate: null,
+          status: 'COUNTERED',
+          round: 1,
+          patience: 80,
+          lastActor: 'AI',
+          negotiationLog: [
+            { round: 1, actor: 'USER', action: 'INITIAL_OFFER', summary: 'Bid', date: world.currentDate },
+          ],
+          askingPriceUsd: 5_000_000,
+          expiresDate: '2025-07-10',
+          createdDate: world.currentDate,
+        },
+        {
+          id: staleContractOfferId,
+          fromClubId: userClubId,
+          toClubId: clubA.id,
+          playerId: staleTransferNegTarget.id,
+          offerType: 'PERMANENT',
+          upfrontFeeUsd: 6_000_000,
+          installments: null,
+          bonuses: {},
+          sellOnPct: 0,
+          loanWageSplitPct: null,
+          monthlyLoanFeeUsd: null,
+          optionalBuyFeeUsd: null,
+          mandatoryBuyFeeUsd: null,
+          loanEndDate: null,
+          status: 'CONTRACT_STAGE',
+          round: 1,
+          patience: 100,
+          lastActor: 'AI',
+          negotiationLog: [
+            { round: 1, actor: 'USER', action: 'INITIAL_OFFER', summary: 'Bid', date: world.currentDate },
+          ],
+          askingPriceUsd: 6_000_000,
+          expiresDate: '2025-07-10',
+          createdDate: world.currentDate,
+        },
+      );
+      persistWorldChanges(tmpDir, saveId, world);
+
+      // 8a. Seller cannot WITHDRAW an incoming AI bid -> 400
+      const sellerWithdrawRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/transfers/offers/${incomingLoan1Id}/respond`,
+        headers: { cookie },
+        payload: { action: 'WITHDRAW' },
+      });
+      expect(sellerWithdrawRes.statusCode).toBe(400);
+
+      // 8b. Accepting incoming LOAN offer closes competing offer #2 and clears its inbox mandatoryAction
+      const acceptLoanRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/transfers/offers/${incomingLoan1Id}/respond`,
+        headers: { cookie },
+        payload: { action: 'ACCEPT' },
+      });
+      expect(acceptLoanRes.statusCode).toBe(200);
+      expect(acceptLoanRes.json().completedLoan).toBeTruthy();
+
+      const afterLoan = loadWorldSnapshot(tmpDir, saveId);
+      const offer2After = (afterLoan.transferOffers ?? []).find((o) => o.id === incomingLoan2Id)!;
+      expect(offer2After.status).toBe('REJECTED');
+      const inbox2After = afterLoan.inbox.find((m) => m.id === 'inbox-loan-2')!;
+      expect(inbox2After.mandatoryAction).toBe(false);
+
+      // 8c. Open negotiations for FREE_AGENT, BOSMAN, TRANSFER (linkedOffer), and RENEWAL
+      const faNeg = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/saves/${saveId}/contracts/start`,
+          headers: { cookie },
+          payload: { playerId: freeAgent.id, negotiationType: 'FREE_AGENT' },
+        })
+      ).json().negotiation;
+      expect(faNeg).toBeTruthy();
+
+      const bosNeg = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/saves/${saveId}/contracts/start`,
+          headers: { cookie },
+          payload: { playerId: staleBosmanTarget.id, negotiationType: 'BOSMAN' },
+        })
+      ).json().negotiation;
+      expect(bosNeg).toBeTruthy();
+
+      const trNeg = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/saves/${saveId}/contracts/start`,
+          headers: { cookie },
+          payload: {
+            playerId: staleTransferNegTarget.id,
+            negotiationType: 'TRANSFER',
+            linkedOfferId: staleContractOfferId,
+          },
+        })
+      ).json().negotiation;
+      expect(trNeg).toBeTruthy();
+
+      const renNeg = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/saves/${saveId}/contracts/start`,
+          headers: { cookie },
+          payload: { playerId: ownRenewalPlayer.id, negotiationType: 'RENEWAL' },
+        })
+      ).json().negotiation;
+      expect(renNeg).toBeTruthy();
+
+      // Now mutate world to simulate intervening AI market moves / contract renewal making all 5 stale
+      const mutated = loadWorldSnapshot(tmpDir, saveId);
+      mutated.players.find((p) => p.id === freeAgent.id)!.clubId = clubB.id;
+      mutated.players.find((p) => p.id === staleBosmanTarget.id)!.contractExpiry = '2029-06-30';
+      mutated.players.find((p) => p.id === staleTransferNegTarget.id)!.clubId = clubB.id;
+      mutated.players.find((p) => p.id === staleOfferTarget.id)!.clubId = clubB.id;
+      mutated.players.find((p) => p.id === ownRenewalPlayer.id)!.clubId = clubB.id;
+      persistWorldChanges(tmpDir, saveId, mutated);
+
+      // Verify all 5 stale operations are rejected with 400 and expired cleanly (never stealing players!)
+      const staleFaRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/contracts/${faNeg.id}/offer`,
+        headers: { cookie },
+        payload: faNeg.currentDemand,
+      });
+      expect(staleFaRes.statusCode).toBe(400);
+
+      const staleBosRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/contracts/${bosNeg.id}/offer`,
+        headers: { cookie },
+        payload: bosNeg.currentDemand,
+      });
+      expect(staleBosRes.statusCode).toBe(400);
+
+      const staleTrRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/contracts/${trNeg.id}/offer`,
+        headers: { cookie },
+        payload: trNeg.currentDemand,
+      });
+      expect(staleTrRes.statusCode).toBe(400);
+
+      const staleRenRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/contracts/${renNeg.id}/offer`,
+        headers: { cookie },
+        payload: renNeg.currentDemand,
+      });
+      expect(staleRenRes.statusCode).toBe(400);
+
+      const staleRespondRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/transfers/offers/${staleCounteredOfferId}/respond`,
+        headers: { cookie },
+        payload: { action: 'ACCEPT' },
+      });
+      expect(staleRespondRes.statusCode).toBe(400);
+
+      const afterStale = loadWorldSnapshot(tmpDir, saveId);
+      expect(afterStale.players.find((p) => p.id === freeAgent.id)!.clubId).toBe(clubB.id);
+      expect(afterStale.players.find((p) => p.id === staleTransferNegTarget.id)!.clubId).toBe(clubB.id);
+      expect(afterStale.transferOffers!.find((o) => o.id === staleCounteredOfferId)!.status).toBe('EXPIRED');
+      expect(afterStale.transferOffers!.find((o) => o.id === staleContractOfferId)!.status).toBe('EXPIRED');
+      expect(afterStale.contractNegotiations!.find((n) => n.id === faNeg.id)!.status).toBe('EXPIRED');
+      expect(afterStale.contractNegotiations!.find((n) => n.id === bosNeg.id)!.status).toBe('EXPIRED');
+      expect(afterStale.contractNegotiations!.find((n) => n.id === trNeg.id)!.status).toBe('EXPIRED');
+      expect(afterStale.contractNegotiations!.find((n) => n.id === renNeg.id)!.status).toBe('EXPIRED');
+
+      // 8d. POST /manager/take-job rejects a playable club NOT in availableTakeoverClubs
+      afterStale.managerState = {
+        performanceScore: 10,
+        grade: 'F',
+        lossStreak: 6,
+        winStreak: 0,
+        ultimatum: null,
+        status: 'SACKED',
+        sackReason: 'Dismissed after poor run.',
+        careerRecord: { played: 8, won: 0, drawn: 2, lost: 6, goalsFor: 4, goalsAgainst: 18 },
+      };
+      persistWorldChanges(tmpDir, saveId, afterStale);
+
+      const dashSacked = (
+        await app.inject({
+          method: 'GET',
+          url: `/api/saves/${saveId}/dashboard`,
+          headers: { cookie },
+        })
+      ).json();
+      const offeredIds = new Set<string>(
+        dashSacked.availableTakeoverClubs.map((c: { id: string }) => c.id),
+      );
+      const unofferedClub = afterStale.clubs.find(
+        (c) => !c.isOuterWorld && c.id !== userClubId && !offeredIds.has(c.id),
+      )!;
+      expect(unofferedClub).toBeTruthy();
+
+      const rejectUnofferedRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/manager/take-job`,
+        headers: { cookie },
+        payload: { clubId: unofferedClub.id },
+      });
+      expect(rejectUnofferedRes.statusCode).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
 });
