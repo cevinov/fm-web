@@ -341,4 +341,30 @@ describe('Per-save SQLite persistence and checkpoints', () => {
     expect(fs.existsSync(path.join(tmpDir, 'saves', `${saveId}.db`))).toBe(false);
     expect(fs.existsSync(path.join(tmpDir, 'saves', `${saveId}.checkpoints`))).toBe(false);
   });
+
+  it('serializes concurrent createCheckpoint calls without losing manifest entries or auto files', async () => {
+    const world = generateStarterWorld(7, 2025);
+    const saveId = 'save-conc-0001';
+    createSaveDb(tmpDir, saveId, world, world.clubs[0].id, 'Concurrent Boss');
+
+    const [cpAuto1, cpManual, cpAuto2, cpAuto3] = await Promise.all([
+      createCheckpoint(tmpDir, saveId, 'Concurrent Auto 1', 'autosave'),
+      createCheckpoint(tmpDir, saveId, 'Concurrent Manual', 'manual'),
+      createCheckpoint(tmpDir, saveId, 'Concurrent Auto 2', 'autosave'),
+      createCheckpoint(tmpDir, saveId, 'Concurrent Auto 3', 'autosave'),
+    ]);
+
+    const listed = listCheckpoints(tmpDir, saveId);
+    expect(listed).toHaveLength(4);
+    const listedIds = new Set(listed.map((c) => c.id));
+    expect(listedIds.has(cpAuto1.id)).toBe(true);
+    expect(listedIds.has(cpManual.id)).toBe(true);
+    expect(listedIds.has(cpAuto2.id)).toBe(true);
+    expect(listedIds.has(cpAuto3.id)).toBe(true);
+
+    const cpDir = path.join(tmpDir, 'saves', `${saveId}.checkpoints`);
+    const diskDbFiles = fs.readdirSync(cpDir).filter((f) => f.endsWith('.db'));
+    expect(diskDbFiles).toHaveLength(4);
+    expect(diskDbFiles.filter((f) => f.startsWith('auto-'))).toHaveLength(3);
+  });
 });

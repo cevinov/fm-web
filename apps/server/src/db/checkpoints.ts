@@ -31,6 +31,30 @@ const MAX_AUTOSAVES = 3;
 const MANIFEST_FILENAME = 'manifest.json';
 
 let monotonicSeq = 0;
+const saveCheckpointLocks = new Map<string, Promise<void>>();
+
+async function withCheckpointLock<T>(
+  saveDbPath: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const prev = saveCheckpointLocks.get(saveDbPath) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  saveCheckpointLocks.set(saveDbPath, chained);
+
+  await prev;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (saveCheckpointLocks.get(saveDbPath) === chained) {
+      saveCheckpointLocks.delete(saveDbPath);
+    }
+  }
+}
 
 function readManifest(checkpointsDir: string): CheckpointMeta[] {
   const manifestPath = resolveWithinDir(checkpointsDir, MANIFEST_FILENAME);
@@ -125,50 +149,54 @@ export async function createCheckpoint(
 ): Promise<CheckpointMeta> {
   const safeSaveId = assertSafeId(saveId);
   const saveDbPath = getSaveDbPath(dataDir, safeSaveId);
-  if (!fs.existsSync(saveDbPath)) {
-    throw new Error(`Save database not found: ${safeSaveId}`);
-  }
 
-  const checkpointsDir = getCheckpointsDir(dataDir, safeSaveId);
-  fs.mkdirSync(checkpointsDir, { recursive: true });
+  return withCheckpointLock(saveDbPath, async () => {
+    if (!fs.existsSync(saveDbPath)) {
+      throw new Error(`Save database not found: ${safeSaveId}`);
+    }
 
-  const existing = readManifest(checkpointsDir);
-  const { id: checkpointId, seq } = nextCheckpointId(kind, existing);
-  const targetPath = getCheckpointDbPath(dataDir, safeSaveId, checkpointId);
+    const checkpointsDir = getCheckpointsDir(dataDir, safeSaveId);
+    fs.mkdirSync(checkpointsDir, { recursive: true });
 
-  const sqlite = openConfiguredSqlite(saveDbPath, { fileMustExist: true });
-  try {
+    const existingBeforeBackup = readManifest(checkpointsDir);
+    const { id: checkpointId, seq } = nextCheckpointId(kind, existingBeforeBackup);
+    const targetPath = getCheckpointDbPath(dataDir, safeSaveId, checkpointId);
+
+    const sqlite = openConfiguredSqlite(saveDbPath, { fileMustExist: true });
     try {
-      sqlite.pragma('wal_checkpoint(PASSIVE)');
-    } catch {
-      // Passive checkpoint is best-effort; sqlite.backup() captures consistent WAL state
+      try {
+        sqlite.pragma('wal_checkpoint(PASSIVE)');
+      } catch {
+        // Passive checkpoint is best-effort; sqlite.backup() captures consistent WAL state
+      }
+      await sqlite.backup(targetPath);
+    } finally {
+      if (sqlite.open) {
+        sqlite.close();
+      }
     }
-    await sqlite.backup(targetPath);
-  } finally {
-    if (sqlite.open) {
-      sqlite.close();
+    removeSqliteSidecars(targetPath);
+
+    const stat = fs.statSync(targetPath);
+    const meta: CheckpointMeta = {
+      id: checkpointId,
+      saveId: safeSaveId,
+      label,
+      kind,
+      createdAt: new Date().toISOString(),
+      seq,
+      sizeBytes: stat.size,
+    };
+
+    const latestManifest = readManifest(checkpointsDir);
+    let nextEntries = [...latestManifest, meta];
+    if (kind === 'autosave') {
+      nextEntries = pruneExcessAutosaves(dataDir, safeSaveId, checkpointsDir, nextEntries);
     }
-  }
-  removeSqliteSidecars(targetPath);
+    writeManifestAtomic(checkpointsDir, nextEntries);
 
-  const stat = fs.statSync(targetPath);
-  const meta: CheckpointMeta = {
-    id: checkpointId,
-    saveId: safeSaveId,
-    label,
-    kind,
-    createdAt: new Date().toISOString(),
-    seq,
-    sizeBytes: stat.size,
-  };
-
-  let nextEntries = [...existing, meta];
-  if (kind === 'autosave') {
-    nextEntries = pruneExcessAutosaves(dataDir, safeSaveId, checkpointsDir, nextEntries);
-  }
-  writeManifestAtomic(checkpointsDir, nextEntries);
-
-  return meta;
+    return meta;
+  });
 }
 
 /**
@@ -205,28 +233,30 @@ export async function restoreCheckpoint(
   const saveDbPath = getSaveDbPath(dataDir, safeSaveId);
   const checkpointPath = getCheckpointDbPath(dataDir, safeSaveId, safeCheckpointId);
 
-  if (!fs.existsSync(checkpointPath)) {
-    throw new Error(`Checkpoint not found: ${safeCheckpointId}`);
-  }
+  return withCheckpointLock(saveDbPath, async () => {
+    if (!fs.existsSync(checkpointPath)) {
+      throw new Error(`Checkpoint not found: ${safeCheckpointId}`);
+    }
 
-  closeSaveDbHandles(dataDir, safeSaveId);
+    closeSaveDbHandles(dataDir, safeSaveId);
 
-  const savesDir = getSavesDir(dataDir);
-  fs.mkdirSync(savesDir, { recursive: true });
-  const tempRestorePath = resolveWithinDir(
-    savesDir,
-    `${safeSaveId}.db.restore-${crypto.randomBytes(4).toString('hex')}`,
-  );
+    const savesDir = getSavesDir(dataDir);
+    fs.mkdirSync(savesDir, { recursive: true });
+    const tempRestorePath = resolveWithinDir(
+      savesDir,
+      `${safeSaveId}.db.restore-${crypto.randomBytes(4).toString('hex')}`,
+    );
 
-  try {
-    fs.copyFileSync(checkpointPath, tempRestorePath);
-    removeSqliteSidecars(saveDbPath);
-    fs.renameSync(tempRestorePath, saveDbPath);
-    removeSqliteSidecars(saveDbPath);
-  } catch (err) {
-    fs.rmSync(tempRestorePath, { force: true });
-    throw err;
-  }
+    try {
+      fs.copyFileSync(checkpointPath, tempRestorePath);
+      removeSqliteSidecars(saveDbPath);
+      fs.renameSync(tempRestorePath, saveDbPath);
+      removeSqliteSidecars(saveDbPath);
+    } catch (err) {
+      fs.rmSync(tempRestorePath, { force: true });
+      throw err;
+    }
+  });
 }
 
 /**
