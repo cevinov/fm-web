@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
+import { buildApp } from '../app.js';
 import {
   extractCsvFromZip,
   isZipBuffer,
@@ -202,5 +206,211 @@ describe('SSRF-safe HTTPS remote fetcher', () => {
         lookupFn: publicLookup,
       }),
     ).rejects.toThrow(/size limit|exceeds/i);
+  });
+});
+
+describe('Kaggle Credentials & 1-Click Pack Sync REST API', () => {
+  let tmpDir: string;
+  const publicLookup = async () => [{ address: '35.244.233.98', family: 4 }];
+  const fc27Csv = [
+    'id,common_name,first_name,last_name,overall,position,other_positions,club,league,country,gender,foot,birthdate,pace,shooting,passing,dribbling,defending,physicality,finishing,gk_reflexes',
+    '257534,,Cole,Palmer,87,CAM,"RW ST",Chelsea,Premier League,England,Men\'s Football,Left,2002-05-06,82,86,87,89,52,70,88,',
+    '227125,,Sam,Kerr,90,ST,"LW",Chelsea,Premier League,Australia,Women\'s Football,Right,1993-09-10,85,90,78,88,45,84,92,',
+    '235883,,Robert,Sanchez,81,GK,"",Chelsea,Premier League,Spain,Men\'s Football,Right,1997-11-18,,,,,,,12,85',
+  ].join('\n');
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-kaggle-sync-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('stores Kaggle credentials safely in meta.db without ever echoing the API key', async () => {
+    const app = await buildApp({ port: 0, dataDir: tmpDir });
+    const setup = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { username: 'boss', password: 'strong-password-123' },
+    });
+    const cookie = setup.headers['set-cookie'] as string;
+
+    // Unauthenticated rejected
+    const unauth = await app.inject({ method: 'GET', url: '/api/settings/kaggle' });
+    expect(unauth.statusCode).toBe(401);
+
+    const initial = await app.inject({
+      method: 'GET',
+      url: '/api/settings/kaggle',
+      headers: { cookie },
+    });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.json()).toEqual({ configured: false, source: 'none', username: null });
+
+    const secretKey = 'super_secret_kaggle_key_999';
+    const putJson = await app.inject({
+      method: 'PUT',
+      url: '/api/settings/kaggle',
+      headers: { cookie },
+      payload: { kaggleJson: JSON.stringify({ username: 'alice', key: secretKey }) },
+    });
+    expect(putJson.statusCode).toBe(200);
+    expect(putJson.body).not.toContain(secretKey);
+    expect(putJson.json()).toEqual({ configured: true, source: 'db', username: 'alice' });
+
+    const after = await app.inject({
+      method: 'GET',
+      url: '/api/settings/kaggle',
+      headers: { cookie },
+    });
+    expect(after.statusCode).toBe(200);
+    expect(after.body).not.toContain(secretKey);
+    expect(after.json()).toEqual({ configured: true, source: 'db', username: 'alice' });
+
+    const del = await app.inject({
+      method: 'DELETE',
+      url: '/api/settings/kaggle',
+      headers: { cookie },
+    });
+    expect(del.statusCode).toBe(200);
+    expect(del.json()).toEqual({ configured: false, source: 'none', username: null });
+
+    await app.close();
+  });
+
+  it('pulls and unzips FC 27 ZIP from Kaggle API with Basic Auth and imports Chelsea cleanly', async () => {
+    const zipBuf = buildTestZip([{ name: 'fc27_players.csv', content: fc27Csv, method: 8 }]);
+    let capturedUrl = '';
+    let capturedAuth = '';
+    const mockFetch: typeof fetch = async (input, init) => {
+      capturedUrl = typeof input === 'string' ? input : input.toString();
+      capturedAuth = new Headers(init?.headers).get('authorization') ?? '';
+      return new Response(new Uint8Array(zipBuf), {
+        status: 200,
+        headers: { 'content-type': 'application/zip' },
+      });
+    };
+
+    const app = await buildApp(
+      { port: 0, dataDir: tmpDir },
+      { remoteFetchFn: mockFetch, remoteLookupFn: publicLookup },
+    );
+    const setup = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { username: 'boss', password: 'strong-password-123' },
+    });
+    const cookie = setup.headers['set-cookie'] as string;
+
+    // Missing credentials returns 400
+    const noCreds = await app.inject({
+      method: 'POST',
+      url: '/api/packs/sync/kaggle',
+      headers: { cookie },
+      payload: { datasetSlug: 'mikedpad/ea-sports-fc27-player-ratings' },
+    });
+    expect(noCreds.statusCode).toBe(400);
+
+    // Save creds & test invalid slug
+    await app.inject({
+      method: 'PUT',
+      url: '/api/settings/kaggle',
+      headers: { cookie },
+      payload: { username: 'alice', key: 'k-secret-42' },
+    });
+    const badSlug = await app.inject({
+      method: 'POST',
+      url: '/api/packs/sync/kaggle',
+      headers: { cookie },
+      payload: { datasetSlug: '../evil/slug' },
+    });
+    expect(badSlug.statusCode).toBe(400);
+
+    // Pull FC 27 dataset
+    const synced = await app.inject({
+      method: 'POST',
+      url: '/api/packs/sync/kaggle',
+      headers: { cookie },
+      payload: {
+        datasetSlug: 'mikedpad/ea-sports-fc27-player-ratings',
+        name: 'EA SPORTS FC 27',
+        seasonYear: 2026,
+      },
+    });
+    expect(synced.statusCode).toBe(201);
+    expect(capturedUrl).toBe(
+      'https://www.kaggle.com/api/v1/datasets/download/mikedpad/ea-sports-fc27-player-ratings',
+    );
+    expect(capturedAuth).toBe(`Basic ${Buffer.from('alice:k-secret-42').toString('base64')}`);
+    expect(synced.body).not.toContain('k-secret-42');
+
+    const body = synced.json();
+    expect(body.pack.name).toBe('EA SPORTS FC 27');
+    expect(body.pack.clubCount).toBe(1);
+    expect(body.pack.playerCount).toBe(2);
+    expect(body.sourceFileName).toBe('fc27_players.csv');
+
+    // Verify Chelsea is selectable in world clubs preview using the new pack
+    const clubsRes = await app.inject({
+      method: 'GET',
+      url: `/api/world/clubs?packId=${body.packId}`,
+      headers: { cookie },
+    });
+    expect(clubsRes.statusCode).toBe(200);
+    expect(clubsRes.json().clubs.some((c: { name: string }) => c.name === 'Chelsea')).toBe(true);
+
+    await app.close();
+  });
+
+  it('blocks unsafe direct URLs and imports valid HTTPS CSV packs via /api/packs/sync/url', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(fc27Csv, {
+        status: 200,
+        headers: { 'content-type': 'text/csv; charset=utf-8' },
+      });
+
+    const app = await buildApp(
+      { port: 0, dataDir: tmpDir },
+      { remoteFetchFn: mockFetch, remoteLookupFn: publicLookup },
+    );
+    const setup = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { username: 'boss', password: 'strong-password-123' },
+    });
+    const cookie = setup.headers['set-cookie'] as string;
+
+    const badHttp = await app.inject({
+      method: 'POST',
+      url: '/api/packs/sync/url',
+      headers: { cookie },
+      payload: { url: 'http://example.com/players.csv' },
+    });
+    expect(badHttp.statusCode).toBe(400);
+
+    const badLoopback = await app.inject({
+      method: 'POST',
+      url: '/api/packs/sync/url',
+      headers: { cookie },
+      payload: { url: 'https://127.0.0.1/players.csv' },
+    });
+    expect(badLoopback.statusCode).toBe(400);
+
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/api/packs/sync/url',
+      headers: { cookie },
+      payload: {
+        url: 'https://cdn.example.com/fc27_players.csv',
+        name: 'Direct FC 27',
+        seasonYear: 2026,
+      },
+    });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json().pack.name).toBe('Direct FC 27');
+    expect(ok.json().pack.playerCount).toBe(2);
+
+    await app.close();
   });
 });

@@ -14,6 +14,12 @@ import { registerGameRoutes } from './routes/game.js';
 import { registerPackRoutes } from './routes/packs.js';
 import { registerSaveRoutes } from './routes/saves.js';
 import { registerMatchWsRoutes } from './ws/match-ws.js';
+import type { DnsLookupFn } from './packs/remote-fetch.js';
+
+export interface BuildAppDeps {
+  remoteFetchFn?: typeof fetch;
+  remoteLookupFn?: DnsLookupFn;
+}
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -39,6 +45,7 @@ function isApiOrWsPath(urlPath: string): boolean {
  */
 export async function buildApp(
   configOverrides: Partial<ServerConfig> = {},
+  deps: BuildAppDeps = {},
 ): Promise<FastifyInstance> {
   const config = loadConfig(configOverrides);
   const metaDb = openMetaDb(config.dataDir);
@@ -90,7 +97,10 @@ export async function buildApp(
 
   registerAuthRoutes(app, metaDb, config);
   const { matchHub } = registerMatchWsRoutes(app, metaDb, config);
-  registerPackRoutes(app, metaDb, config);
+  registerPackRoutes(app, metaDb, config, {
+    remoteFetchFn: deps.remoteFetchFn,
+    remoteLookupFn: deps.remoteLookupFn,
+  });
   registerSaveRoutes(app, metaDb, config, {
     onSaveMutated: (saveId) => matchHub.evictSave(saveId),
   });

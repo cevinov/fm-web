@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS packs (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_packs_created_at ON packs(created_at);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 /**
