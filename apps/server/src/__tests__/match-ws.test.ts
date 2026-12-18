@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { HIGHLIGHT_RING_TICKS } from '@fm-web/engine';
 import { buildApp } from '../app.js';
 import { closeSaveDbHandles, loadWorldSnapshot } from '../db/save-db.js';
 
@@ -563,6 +564,120 @@ describe('Live Match WebSocket Host & Static SPA Hosting', () => {
       expect(replayFrame.frame.tick).toBeGreaterThan(0);
 
       // Verify clean app.close() while playback is actively running
+      await closeSocket(ws);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('replays the full 5-second pre-incident highlight buffer in extended/key mode even after prior pulse updates', async () => {
+    const app = await buildApp({ port: 0, dataDir: tmpDir });
+    try {
+      const addr = await app.listen({ port: 0, host: '127.0.0.1' });
+      const wsBase = addr.replace('http://', 'ws://');
+
+      const setup = await app.inject({
+        method: 'POST',
+        url: '/api/auth/setup',
+        payload: { username: 'boss', password: 'strong-password-123' },
+      });
+      const cookie = extractCookiePair(setup.headers['set-cookie']);
+
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/saves',
+        headers: { cookie },
+        payload: { name: 'Highlight Replay Test', managerName: 'Alex', clubSlotKey: 'eng-t1-01', seed: 25 },
+      });
+      const { saveId } = created.json();
+      const dash = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${saveId}/dashboard`,
+        headers: { cookie },
+      });
+      const fixtureId = dash.json().nextFixture.id as string;
+
+      const ws = new WebSocket(`${wsBase}/ws/match/${saveId}/${fixtureId}`, { headers: { cookie } });
+      await waitForNextMessage(ws);
+
+      const pulsesBeforeReplay: Array<{ tick: number }> = [];
+      const replayFrames: Array<{
+        tick: number;
+        newEvents: Array<{ highlightLevel: string }>;
+      }> = [];
+
+      const replayComplete = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error('Timed out waiting for full 5s highlight replay'));
+        }, 10_000);
+
+        let capturingReplay = false;
+        const onMessage = (data: WebSocket.RawData) => {
+          const msg = JSON.parse(data.toString()) as {
+            type: string;
+            tick?: number;
+            replay?: boolean;
+            highlightActive?: boolean;
+            frame?: { tick: number; newEvents: Array<{ highlightLevel: string }> };
+          };
+
+          if (msg.type === 'pulse' && typeof msg.tick === 'number' && !capturingReplay) {
+            pulsesBeforeReplay.push({ tick: msg.tick });
+          } else if (msg.type === 'frame' && msg.frame) {
+            if (msg.replay) {
+              capturingReplay = true;
+              replayFrames.push(msg.frame);
+            } else if (capturingReplay) {
+              cleanup();
+              resolve();
+            }
+          } else if (msg.type === 'state' && capturingReplay && msg.highlightActive === false) {
+            cleanup();
+            resolve();
+          } else if (msg.type === 'fullTime' && capturingReplay) {
+            cleanup();
+            resolve();
+          }
+        };
+
+        const onError = (err: Error) => {
+          cleanup();
+          reject(err);
+        };
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          ws.off('message', onMessage);
+          ws.off('error', onError);
+        };
+
+        ws.on('message', onMessage);
+        ws.on('error', onError);
+      });
+
+      ws.send(JSON.stringify({ type: 'setHighlightMode', mode: 'extended' }));
+      ws.send(JSON.stringify({ type: 'speed', speed: 8 }));
+      ws.send(JSON.stringify({ type: 'play' }));
+
+      await replayComplete;
+
+      expect(pulsesBeforeReplay.length).toBeGreaterThanOrEqual(2);
+      const lastPulseTick = pulsesBeforeReplay[pulsesBeforeReplay.length - 1].tick;
+      expect(lastPulseTick).toBeGreaterThanOrEqual(HIGHLIGHT_RING_TICKS);
+
+      // Full 5-second (50-tick) pre-incident lead-in preserved regardless of prior pulses
+      expect(replayFrames).toHaveLength(HIGHLIGHT_RING_TICKS);
+      expect(replayFrames[0].tick).toBeLessThanOrEqual(lastPulseTick);
+      for (let i = 1; i < replayFrames.length; i++) {
+        expect(replayFrames[i].tick).toBe(replayFrames[i - 1].tick + 1);
+      }
+      expect(
+        replayFrames[replayFrames.length - 1].newEvents.some(
+          (e) => e.highlightLevel === 'key' || e.highlightLevel === 'extended',
+        ),
+      ).toBe(true);
+
       await closeSocket(ws);
     } finally {
       await app.close();

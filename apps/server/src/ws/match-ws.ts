@@ -974,7 +974,7 @@ export class MatchHub {
       latestFrame = frame;
 
       if (detectHighlights && doesFrameTriggerHighlight(frame, entry.highlightMode)) {
-        const minReplayTick = Math.max(entry.lastStreamedFrameTick, entry.lastPulsedTick) + 1;
+        const minReplayTick = entry.lastStreamedFrameTick + 1;
         const buffered = entry.session
           .getHighlightBuffer()
           .filter((f) => f.tick >= minReplayTick);
