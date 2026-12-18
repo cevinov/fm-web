@@ -2,34 +2,37 @@ import fs from 'node:fs';
 import type Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type {
-  AgreedPlayingTime,
-  Club,
-  ClubFacilities,
-  ClubStaffSummary,
   Fixture,
-  InboxCategory,
   InboxMessage,
-  KnockSeverity,
   League,
   MatchReport,
   Nation,
   Player,
-  PlayerCareerStats,
-  PlayerGkAttrs,
-  PlayerHiddenAttrs,
-  PlayerMentalAttrs,
-  PlayerPhysicalAttrs,
-  PlayerSeasonStats,
-  PlayerTechnicalAttrs,
-  PositionCode,
-  PreferredFoot,
   SeasonSummary,
-  StaffAttributes,
   StaffProfile,
-  StaffRole,
   Tactic,
   WorldSnapshot,
 } from '@fm-web/engine';
+import {
+  mapClubRow,
+  mapFixtureRow,
+  mapInboxRow,
+  mapLeagueRow,
+  mapNationRow,
+  mapPlayerRow,
+  mapStaffRow,
+  mapTacticRow,
+  serializePlayerAttributes,
+  serializePlayerExtras,
+  type ClubRowRecord,
+  type FixtureRowRecord,
+  type InboxRowRecord,
+  type LeagueRowRecord,
+  type NationRowRecord,
+  type PlayerRowRecord,
+  type StaffRowRecord,
+  type TacticRowRecord,
+} from './save-mappers.js';
 import {
   getCheckpointsDir,
   getSaveDbPath,
@@ -381,44 +384,6 @@ export function openSaveDb(dataDir: string, saveId: string): SaveDb {
   };
 }
 
-interface PlayerExtras {
-  recentRatings?: number[];
-  happiness?: number;
-  concerns?: string[];
-  internationalCaps?: number;
-  internationalGoals?: number;
-  releaseClauseUsd?: number | null;
-  sellOnPct?: number;
-  appearanceBonusUsd?: number;
-  goalBonusUsd?: number;
-  cleanSheetBonusUsd?: number;
-  careerStats?: PlayerCareerStats;
-}
-
-interface PlayerAttrsPayload {
-  technical: PlayerTechnicalAttrs;
-  mental: PlayerMentalAttrs;
-  physical: PlayerPhysicalAttrs;
-  goalkeeping: PlayerGkAttrs;
-  hidden: PlayerHiddenAttrs;
-}
-
-function serializePlayerExtras(p: Player): string {
-  const extras: PlayerExtras = {};
-  if (p.recentRatings !== undefined) extras.recentRatings = p.recentRatings;
-  if (p.happiness !== undefined) extras.happiness = p.happiness;
-  if (p.concerns !== undefined) extras.concerns = p.concerns;
-  if (p.internationalCaps !== undefined) extras.internationalCaps = p.internationalCaps;
-  if (p.internationalGoals !== undefined) extras.internationalGoals = p.internationalGoals;
-  if (p.releaseClauseUsd !== undefined) extras.releaseClauseUsd = p.releaseClauseUsd;
-  if (p.sellOnPct !== undefined) extras.sellOnPct = p.sellOnPct;
-  if (p.appearanceBonusUsd !== undefined) extras.appearanceBonusUsd = p.appearanceBonusUsd;
-  if (p.goalBonusUsd !== undefined) extras.goalBonusUsd = p.goalBonusUsd;
-  if (p.cleanSheetBonusUsd !== undefined) extras.cleanSheetBonusUsd = p.cleanSheetBonusUsd;
-  if (p.careerStats !== undefined) extras.careerStats = p.careerStats;
-  return JSON.stringify(extras);
-}
-
 function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot): void {
   // Delete in child-to-parent order to satisfy foreign keys
   sqlite.exec(`
@@ -516,13 +481,6 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
   `);
   for (let i = 0; i < snapshot.players.length; i++) {
     const p = snapshot.players[i];
-    const attrsPayload: PlayerAttrsPayload = {
-      technical: p.technical,
-      mental: p.mental,
-      physical: p.physical,
-      goalkeeping: p.goalkeeping,
-      hidden: p.hidden,
-    };
     insertPlayer.run(
       p.id,
       p.clubId,
@@ -534,7 +492,7 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
       p.preferredFoot,
       p.primaryPosition,
       JSON.stringify(p.positions),
-      JSON.stringify(attrsPayload),
+      serializePlayerAttributes(p),
       p.hidden.ca,
       p.hidden.pa,
       p.condition,
@@ -787,13 +745,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
 
       const nationRows = sqlite
         .prepare('SELECT id, code, name, reputation FROM nations ORDER BY sort_order ASC')
-        .all() as Array<{ id: string; code: string; name: string; reputation: number | null }>;
-      const nations: Nation[] = nationRows.map((r) => ({
-        id: r.id,
-        code: r.code,
-        name: r.name,
-        ...(r.reputation !== null ? { reputation: r.reputation } : {}),
-      }));
+        .all() as NationRowRecord[];
+      const nations: Nation[] = nationRows.map(mapNationRow);
 
       const leagueRows = sqlite
         .prepare(
@@ -802,32 +755,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
                   relegation_spots, relegation_playoff_spots, reputation
            FROM leagues ORDER BY sort_order ASC`,
         )
-        .all() as Array<{
-        id: string;
-        slot_key: string;
-        nation_id: string;
-        name: string;
-        tier: number;
-        team_count: number;
-        promotion_spots: number;
-        promotion_playoff_spots: number;
-        relegation_spots: number;
-        relegation_playoff_spots: number;
-        reputation: number;
-      }>;
-      const leagues: League[] = leagueRows.map((r) => ({
-        id: r.id,
-        slotKey: r.slot_key,
-        nationId: r.nation_id,
-        name: r.name,
-        tier: r.tier as 1 | 2,
-        teamCount: r.team_count,
-        promotionSpots: r.promotion_spots,
-        promotionPlayoffSpots: r.promotion_playoff_spots,
-        relegationSpots: r.relegation_spots,
-        relegationPlayoffSpots: r.relegation_playoff_spots,
-        reputation: r.reputation,
-      }));
+        .all() as LeagueRowRecord[];
+      const leagues: League[] = leagueRows.map(mapLeagueRow);
 
       const clubRows = sqlite
         .prepare(
@@ -838,52 +767,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
                   rival_club_ids_json, board_confidence
            FROM clubs ORDER BY sort_order ASC`,
         )
-        .all() as Array<{
-        id: string;
-        slot_key: string;
-        name: string;
-        short_name: string;
-        nation_id: string;
-        league_id: string;
-        is_outer_world: number;
-        primary_color: string;
-        secondary_color: string;
-        reputation: number;
-        stadium_name: string;
-        stadium_capacity: number;
-        balance_usd: number;
-        transfer_budget_usd: number;
-        wage_budget_weekly_usd: number;
-        facilities_json: string;
-        staff_summary_json: string;
-        tactical_cohesion: number | null;
-        rival_club_ids_json: string | null;
-        board_confidence: number | null;
-      }>;
-      const clubs: Club[] = clubRows.map((r) => ({
-        id: r.id,
-        slotKey: r.slot_key,
-        name: r.name,
-        shortName: r.short_name,
-        nationId: r.nation_id,
-        leagueId: r.league_id,
-        isOuterWorld: r.is_outer_world === 1,
-        primaryColor: r.primary_color,
-        secondaryColor: r.secondary_color,
-        reputation: r.reputation,
-        stadiumName: r.stadium_name,
-        stadiumCapacity: r.stadium_capacity,
-        balanceUsd: r.balance_usd,
-        transferBudgetUsd: r.transfer_budget_usd,
-        wageBudgetWeeklyUsd: r.wage_budget_weekly_usd,
-        facilities: JSON.parse(r.facilities_json) as ClubFacilities,
-        staffSummary: JSON.parse(r.staff_summary_json) as ClubStaffSummary,
-        ...(r.tactical_cohesion !== null ? { tacticalCohesion: r.tactical_cohesion } : {}),
-        ...(r.rival_club_ids_json !== null
-          ? { rivalClubIds: JSON.parse(r.rival_club_ids_json) as string[] }
-          : {}),
-        ...(r.board_confidence !== null ? { boardConfidence: r.board_confidence } : {}),
-      }));
+        .all() as ClubRowRecord[];
+      const clubs = clubRows.map(mapClubRow);
 
       const playerRows = sqlite
         .prepare(
@@ -895,72 +780,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
                   agreed_playing_time, season_stats_json, extras_json
            FROM players ORDER BY sort_order ASC`,
         )
-        .all() as Array<{
-        id: string;
-        club_id: string;
-        name: string;
-        short_name: string;
-        nationality: string;
-        age: number;
-        date_of_birth: string;
-        preferred_foot: string;
-        primary_position: string;
-        positions_json: string;
-        attributes_json: string;
-        condition: number;
-        sharpness: number;
-        fatigue: number;
-        morale: number;
-        form: number;
-        knock_severity: number;
-        injury_days_remaining: number;
-        injury_type: string | null;
-        suspended_matches: number;
-        shirt_number: number;
-        market_value_usd: number;
-        wage: number;
-        contract_expiry: string;
-        agreed_playing_time: string;
-        season_stats_json: string;
-        extras_json: string;
-      }>;
-      const players: Player[] = playerRows.map((r) => {
-        const attrs = JSON.parse(r.attributes_json) as PlayerAttrsPayload;
-        const extras = JSON.parse(r.extras_json) as PlayerExtras;
-        return {
-          id: r.id,
-          clubId: r.club_id,
-          name: r.name,
-          shortName: r.short_name,
-          nationality: r.nationality,
-          age: r.age,
-          dateOfBirth: r.date_of_birth,
-          preferredFoot: r.preferred_foot as PreferredFoot,
-          positions: JSON.parse(r.positions_json) as Record<PositionCode, number>,
-          primaryPosition: r.primary_position as PositionCode,
-          technical: attrs.technical,
-          mental: attrs.mental,
-          physical: attrs.physical,
-          goalkeeping: attrs.goalkeeping,
-          hidden: attrs.hidden,
-          condition: r.condition,
-          sharpness: r.sharpness,
-          fatigue: r.fatigue,
-          morale: r.morale,
-          form: r.form,
-          knockSeverity: r.knock_severity as KnockSeverity,
-          injuryDaysRemaining: r.injury_days_remaining,
-          injuryType: r.injury_type,
-          suspendedMatches: r.suspended_matches,
-          shirtNumber: r.shirt_number,
-          marketValueUsd: r.market_value_usd,
-          wageWeeklyUsd: r.wage,
-          contractExpiry: r.contract_expiry,
-          agreedPlayingTime: r.agreed_playing_time as AgreedPlayingTime,
-          seasonStats: JSON.parse(r.season_stats_json) as PlayerSeasonStats,
-          ...extras,
-        };
-      });
+        .all() as PlayerRowRecord[];
+      const players: Player[] = playerRows.map(mapPlayerRow);
 
       const staffRows = sqlite
         .prepare(
@@ -968,30 +789,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
                   attributes_json, wage_weekly_usd, contract_expiry, reputation
            FROM staff ORDER BY sort_order ASC`,
         )
-        .all() as Array<{
-        id: string;
-        club_id: string;
-        name: string;
-        nationality: string;
-        age: number;
-        role: string;
-        attributes_json: string;
-        wage_weekly_usd: number;
-        contract_expiry: string;
-        reputation: number | null;
-      }>;
-      const staff: StaffProfile[] = staffRows.map((r) => ({
-        id: r.id,
-        clubId: r.club_id,
-        name: r.name,
-        nationality: r.nationality,
-        age: r.age,
-        role: r.role as StaffRole,
-        attributes: JSON.parse(r.attributes_json) as StaffAttributes,
-        wageWeeklyUsd: r.wage_weekly_usd,
-        contractExpiry: r.contract_expiry,
-        ...(r.reputation !== null ? { reputation: r.reputation } : {}),
-      }));
+        .all() as StaffRowRecord[];
+      const staff: StaffProfile[] = staffRows.map(mapStaffRow);
 
       const tacticRows = sqlite
         .prepare(
@@ -999,31 +798,10 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
                   instructions_json, slots_json, bench_ids_json, familiarity
            FROM tactics`,
         )
-        .all() as Array<{
-        tactic_key: string;
-        id: string;
-        club_id: string;
-        name: string;
-        formation: string;
-        mentality: string;
-        instructions_json: string;
-        slots_json: string;
-        bench_ids_json: string;
-        familiarity: number;
-      }>;
+        .all() as TacticRowRecord[];
       const tactics: Record<string, Tactic> = {};
       for (const r of tacticRows) {
-        tactics[r.tactic_key] = {
-          id: r.id,
-          clubId: r.club_id,
-          name: r.name,
-          formation: r.formation as Tactic['formation'],
-          mentality: r.mentality as Tactic['mentality'],
-          instructions: JSON.parse(r.instructions_json) as Tactic['instructions'],
-          slots: JSON.parse(r.slots_json) as Tactic['slots'],
-          benchIds: JSON.parse(r.bench_ids_json) as string[],
-          familiarity: r.familiarity,
-        };
+        tactics[r.tactic_key] = mapTacticRow(r);
       }
 
       const fixtureRows = sqlite
@@ -1032,34 +810,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
                   status, home_goals, away_goals, is_derby, attendance
            FROM fixtures ORDER BY sort_order ASC`,
         )
-        .all() as Array<{
-        id: string;
-        league_id: string;
-        season_year: number;
-        round: number;
-        date: string;
-        home_club_id: string;
-        away_club_id: string;
-        status: string;
-        home_goals: number | null;
-        away_goals: number | null;
-        is_derby: number | null;
-        attendance: number | null;
-      }>;
-      const fixtures: Fixture[] = fixtureRows.map((r) => ({
-        id: r.id,
-        leagueId: r.league_id,
-        seasonYear: r.season_year,
-        round: r.round,
-        date: r.date,
-        homeClubId: r.home_club_id,
-        awayClubId: r.away_club_id,
-        status: r.status as Fixture['status'],
-        homeGoals: r.home_goals,
-        awayGoals: r.away_goals,
-        ...(r.is_derby !== null ? { isDerby: r.is_derby === 1 } : {}),
-        ...(r.attendance !== null ? { attendance: r.attendance } : {}),
-      }));
+        .all() as FixtureRowRecord[];
+      const fixtures: Fixture[] = fixtureRows.map(mapFixtureRow);
 
       const reportRows = sqlite
         .prepare('SELECT fixture_id, report_json FROM match_reports')
@@ -1075,32 +827,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
                   mandatory_action, related_fixture_id, related_club_id, related_player_id
            FROM inbox_messages ORDER BY sort_order ASC`,
         )
-        .all() as Array<{
-        id: string;
-        date: string;
-        category: string;
-        subject: string;
-        body: string;
-        sender: string;
-        read: number;
-        mandatory_action: number | null;
-        related_fixture_id: string | null;
-        related_club_id: string | null;
-        related_player_id: string | null;
-      }>;
-      const inbox: InboxMessage[] = inboxRows.map((r) => ({
-        id: r.id,
-        date: r.date,
-        category: r.category as InboxCategory,
-        subject: r.subject,
-        body: r.body,
-        sender: r.sender,
-        read: r.read === 1,
-        ...(r.mandatory_action !== null ? { mandatoryAction: r.mandatory_action === 1 } : {}),
-        ...(r.related_fixture_id !== null ? { relatedFixtureId: r.related_fixture_id } : {}),
-        ...(r.related_club_id !== null ? { relatedClubId: r.related_club_id } : {}),
-        ...(r.related_player_id !== null ? { relatedPlayerId: r.related_player_id } : {}),
-      }));
+        .all() as InboxRowRecord[];
+      const inbox: InboxMessage[] = inboxRows.map(mapInboxRow);
 
       return {
         seed: metaRow.seed,
