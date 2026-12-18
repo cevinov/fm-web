@@ -1,28 +1,52 @@
 import type {
+  ActiveLoan,
   AgreedPlayingTime,
+  BoardExpectation,
+  BoardExpectationStatus,
   Club,
   ClubFacilities,
   ClubStaffSummary,
+  ContractNegotiation,
+  ContractNegotiationStatus,
+  ContractNegotiationType,
+  ContractTermsProposal,
+  FinanceCategory,
+  FinanceLedgerEntry,
   Fixture,
   InboxCategory,
   InboxMessage,
+  InstallmentSchedule,
   KnockSeverity,
   League,
   Nation,
+  NegotiationLogEntry,
+  PendingTransfer,
+  PendingTransferLoanTerms,
   Player,
   PlayerCareerStats,
   PlayerGkAttrs,
   PlayerHiddenAttrs,
+  PlayerLoanInfo,
   PlayerMentalAttrs,
   PlayerPhysicalAttrs,
   PlayerSeasonStats,
   PlayerTechnicalAttrs,
   PositionCode,
   PreferredFoot,
+  ShortlistEntry,
   StaffAttributes,
   StaffProfile,
   StaffRole,
   Tactic,
+  TransferBonusTerms,
+  TransferClause,
+  TransferHistoryEntry,
+  TransferHistoryType,
+  TransferInstallmentTerms,
+  TransferOffer,
+  TransferOfferStatus,
+  TransferOfferType,
+  TransferStatus,
 } from '@fm-web/engine';
 
 export interface PlayerExtras {
@@ -37,6 +61,10 @@ export interface PlayerExtras {
   goalBonusUsd?: number;
   cleanSheetBonusUsd?: number;
   careerStats?: PlayerCareerStats;
+  transferStatus?: TransferStatus;
+  askingPriceUsd?: number | null;
+  sellOnClubId?: string | null;
+  loanInfo?: PlayerLoanInfo | null;
 }
 
 export interface PlayerAttrsPayload {
@@ -174,6 +202,149 @@ export interface InboxRowRecord {
   related_fixture_id: string | null;
   related_club_id: string | null;
   related_player_id: string | null;
+  related_offer_id?: string | null;
+}
+
+export interface TransferOfferRowRecord {
+  id: string;
+  from_club_id: string;
+  to_club_id: string;
+  player_id: string;
+  offer_type: string;
+  upfront_fee_usd: number;
+  installments_json: string;
+  bonuses_json: string;
+  sell_on_pct: number;
+  loan_wage_split_pct: number | null;
+  monthly_loan_fee_usd: number | null;
+  optional_buy_fee_usd: number | null;
+  mandatory_buy_fee_usd: number | null;
+  loan_end_date: string | null;
+  status: string;
+  round: number;
+  patience: number;
+  last_actor: string;
+  negotiation_log_json: string;
+  asking_price_usd: number | null;
+  expires_date: string;
+  created_date: string;
+  updated_at: number;
+}
+
+export interface ContractNegotiationRowRecord {
+  id: string;
+  player_id: string;
+  club_id: string;
+  linked_offer_id: string | null;
+  negotiation_type: string;
+  status: string;
+  round: number;
+  patience: number;
+  current_demand_json: string;
+  last_offer_json: string | null;
+  negotiation_log_json: string;
+  created_date: string;
+  updated_at: number;
+}
+
+export interface ActiveLoanRowRecord {
+  id: string;
+  player_id: string;
+  parent_club_id: string;
+  borrowing_club_id: string;
+  start_date: string;
+  end_date: string;
+  wage_split_pct: number;
+  monthly_fee_usd: number;
+  optional_buy_fee_usd: number | null;
+  mandatory_buy_fee_usd: number | null;
+  recallable: number | null;
+  pre_agreed_contract_json: string | null;
+  status: string;
+}
+
+export interface PendingTransferRowRecord {
+  id: string;
+  player_id: string;
+  from_club_id: string;
+  to_club_id: string;
+  transfer_type: string;
+  effective_date: string;
+  fee_usd: number;
+  installment_amount_usd: number;
+  installment_months: number;
+  bonuses_json: string;
+  sell_on_pct: number;
+  contract_terms_json: string | null;
+  loan_terms_json: string | null;
+  status: string;
+}
+
+export interface InstallmentScheduleRowRecord {
+  id: string;
+  from_club_id: string;
+  to_club_id: string;
+  player_id: string;
+  monthly_amount_usd: number;
+  remaining_months: number;
+  next_due_date: string;
+}
+
+export interface TransferClauseRowRecord {
+  id: string;
+  from_club_id: string;
+  to_club_id: string;
+  player_id: string;
+  clause_type: string;
+  threshold: number;
+  current_progress: number;
+  payout_usd: number;
+  status: string;
+}
+
+export interface TransferHistoryRowRecord {
+  id: string;
+  season_year: number;
+  date: string;
+  player_id: string;
+  player_name: string;
+  from_club_id: string;
+  from_club_name: string;
+  to_club_id: string;
+  to_club_name: string;
+  transfer_type: string;
+  fee_usd: number;
+}
+
+export interface ShortlistRowRecord {
+  club_id: string;
+  player_id: string;
+  added_date: string;
+}
+
+export interface FinanceLedgerRowRecord {
+  id: string;
+  club_id: string;
+  season_year: number;
+  month: string;
+  date: string;
+  category: string;
+  amount_usd: number;
+  description: string;
+}
+
+export interface BoardExpectationRowRecord {
+  id: string;
+  club_id: string;
+  season_year: number;
+  competition_id: string;
+  expectation_type: string;
+  target_value: string;
+  target_max_position: number | null;
+  importance: string;
+  board_confidence: number;
+  status: string;
+  updated_at: number;
 }
 
 export function serializePlayerExtras(p: Player): string {
@@ -189,6 +360,10 @@ export function serializePlayerExtras(p: Player): string {
   if (p.goalBonusUsd !== undefined) extras.goalBonusUsd = p.goalBonusUsd;
   if (p.cleanSheetBonusUsd !== undefined) extras.cleanSheetBonusUsd = p.cleanSheetBonusUsd;
   if (p.careerStats !== undefined) extras.careerStats = p.careerStats;
+  if (p.transferStatus !== undefined) extras.transferStatus = p.transferStatus;
+  if (p.askingPriceUsd !== undefined) extras.askingPriceUsd = p.askingPriceUsd;
+  if (p.sellOnClubId !== undefined) extras.sellOnClubId = p.sellOnClubId;
+  if (p.loanInfo !== undefined) extras.loanInfo = p.loanInfo;
   return JSON.stringify(extras);
 }
 
@@ -352,5 +527,188 @@ export function mapInboxRow(r: InboxRowRecord): InboxMessage {
     ...(r.related_fixture_id !== null ? { relatedFixtureId: r.related_fixture_id } : {}),
     ...(r.related_club_id !== null ? { relatedClubId: r.related_club_id } : {}),
     ...(r.related_player_id !== null ? { relatedPlayerId: r.related_player_id } : {}),
+    ...(r.related_offer_id !== null && r.related_offer_id !== undefined
+      ? { relatedOfferId: r.related_offer_id }
+      : {}),
+  };
+}
+
+export function mapTransferOfferRow(r: TransferOfferRowRecord): TransferOffer {
+  const parsedInstallments = JSON.parse(r.installments_json) as unknown;
+  const installments: TransferInstallmentTerms | null =
+    parsedInstallments !== null &&
+    typeof parsedInstallments === 'object' &&
+    'amountUsd' in parsedInstallments &&
+    'months' in parsedInstallments
+      ? (parsedInstallments as TransferInstallmentTerms)
+      : null;
+
+  return {
+    id: r.id,
+    fromClubId: r.from_club_id,
+    toClubId: r.to_club_id,
+    playerId: r.player_id,
+    offerType: r.offer_type as TransferOfferType,
+    upfrontFeeUsd: r.upfront_fee_usd,
+    installments,
+    bonuses: JSON.parse(r.bonuses_json) as TransferBonusTerms,
+    sellOnPct: r.sell_on_pct,
+    loanWageSplitPct: r.loan_wage_split_pct,
+    monthlyLoanFeeUsd: r.monthly_loan_fee_usd,
+    optionalBuyFeeUsd: r.optional_buy_fee_usd,
+    mandatoryBuyFeeUsd: r.mandatory_buy_fee_usd,
+    loanEndDate: r.loan_end_date,
+    status: r.status as TransferOfferStatus,
+    round: r.round,
+    patience: r.patience,
+    lastActor: r.last_actor as 'USER' | 'AI',
+    negotiationLog: JSON.parse(r.negotiation_log_json) as NegotiationLogEntry[],
+    askingPriceUsd: r.asking_price_usd,
+    expiresDate: r.expires_date,
+    createdDate: r.created_date,
+    ...(r.updated_at > 0 ? { updatedAt: r.updated_at } : {}),
+  };
+}
+
+export function mapContractNegotiationRow(r: ContractNegotiationRowRecord): ContractNegotiation {
+  return {
+    id: r.id,
+    playerId: r.player_id,
+    clubId: r.club_id,
+    linkedOfferId: r.linked_offer_id,
+    negotiationType: r.negotiation_type as ContractNegotiationType,
+    status: r.status as ContractNegotiationStatus,
+    round: r.round,
+    patience: r.patience,
+    currentDemand: JSON.parse(r.current_demand_json) as ContractTermsProposal,
+    lastOffer: r.last_offer_json !== null ? (JSON.parse(r.last_offer_json) as ContractTermsProposal) : null,
+    negotiationLog: JSON.parse(r.negotiation_log_json) as NegotiationLogEntry[],
+    createdDate: r.created_date,
+    ...(r.updated_at > 0 ? { updatedAt: r.updated_at } : {}),
+  };
+}
+
+export function mapActiveLoanRow(r: ActiveLoanRowRecord): ActiveLoan {
+  return {
+    id: r.id,
+    playerId: r.player_id,
+    parentClubId: r.parent_club_id,
+    borrowingClubId: r.borrowing_club_id,
+    startDate: r.start_date,
+    endDate: r.end_date,
+    wageSplitPct: r.wage_split_pct,
+    monthlyFeeUsd: r.monthly_fee_usd,
+    optionalBuyFeeUsd: r.optional_buy_fee_usd,
+    mandatoryBuyFeeUsd: r.mandatory_buy_fee_usd,
+    ...(r.recallable !== null ? { recallable: r.recallable === 1 } : {}),
+    preAgreedContract:
+      r.pre_agreed_contract_json !== null
+        ? (JSON.parse(r.pre_agreed_contract_json) as ContractTermsProposal)
+        : null,
+    status: r.status as ActiveLoan['status'],
+  };
+}
+
+export function mapPendingTransferRow(r: PendingTransferRowRecord): PendingTransfer {
+  return {
+    id: r.id,
+    playerId: r.player_id,
+    fromClubId: r.from_club_id,
+    toClubId: r.to_club_id,
+    transferType: r.transfer_type as PendingTransfer['transferType'],
+    effectiveDate: r.effective_date,
+    feeUsd: r.fee_usd,
+    installmentAmountUsd: r.installment_amount_usd,
+    installmentMonths: r.installment_months as PendingTransfer['installmentMonths'],
+    bonuses: JSON.parse(r.bonuses_json) as TransferBonusTerms,
+    sellOnPct: r.sell_on_pct,
+    contractTerms:
+      r.contract_terms_json !== null
+        ? (JSON.parse(r.contract_terms_json) as ContractTermsProposal)
+        : null,
+    loanTerms:
+      r.loan_terms_json !== null
+        ? (JSON.parse(r.loan_terms_json) as PendingTransferLoanTerms)
+        : null,
+    status: r.status as PendingTransfer['status'],
+  };
+}
+
+export function mapInstallmentScheduleRow(r: InstallmentScheduleRowRecord): InstallmentSchedule {
+  return {
+    id: r.id,
+    fromClubId: r.from_club_id,
+    toClubId: r.to_club_id,
+    playerId: r.player_id,
+    monthlyAmountUsd: r.monthly_amount_usd,
+    remainingMonths: r.remaining_months,
+    nextDueDate: r.next_due_date,
+  };
+}
+
+export function mapTransferClauseRow(r: TransferClauseRowRecord): TransferClause {
+  return {
+    id: r.id,
+    fromClubId: r.from_club_id,
+    toClubId: r.to_club_id,
+    playerId: r.player_id,
+    clauseType: r.clause_type as TransferClause['clauseType'],
+    threshold: r.threshold,
+    currentProgress: r.current_progress,
+    payoutUsd: r.payout_usd,
+    status: r.status as TransferClause['status'],
+  };
+}
+
+export function mapTransferHistoryRow(r: TransferHistoryRowRecord): TransferHistoryEntry {
+  return {
+    id: r.id,
+    seasonYear: r.season_year,
+    date: r.date,
+    playerId: r.player_id,
+    playerName: r.player_name,
+    fromClubId: r.from_club_id,
+    fromClubName: r.from_club_name,
+    toClubId: r.to_club_id,
+    toClubName: r.to_club_name,
+    transferType: r.transfer_type as TransferHistoryType,
+    feeUsd: r.fee_usd,
+  };
+}
+
+export function mapShortlistRow(r: ShortlistRowRecord): ShortlistEntry {
+  return {
+    clubId: r.club_id,
+    playerId: r.player_id,
+    addedDate: r.added_date,
+  };
+}
+
+export function mapFinanceLedgerRow(r: FinanceLedgerRowRecord): FinanceLedgerEntry {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    seasonYear: r.season_year,
+    month: r.month,
+    date: r.date,
+    category: r.category as FinanceCategory,
+    amountUsd: r.amount_usd,
+    description: r.description,
+  };
+}
+
+export function mapBoardExpectationRow(r: BoardExpectationRowRecord): BoardExpectation {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    seasonYear: r.season_year,
+    competitionId: r.competition_id,
+    expectationType: r.expectation_type,
+    targetValue: r.target_value,
+    ...(r.target_max_position !== null ? { targetMaxPosition: r.target_max_position } : {}),
+    importance: r.importance as BoardExpectation['importance'],
+    boardConfidence: r.board_confidence,
+    status: r.status as BoardExpectationStatus,
+    ...(r.updated_at > 0 ? { updatedAt: r.updated_at } : {}),
   };
 }
