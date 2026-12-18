@@ -702,6 +702,26 @@ export function createTransferOffer(
 
   const offers = world.transferOffers ?? [];
   const pending = world.pendingTransfers ?? [];
+
+  // Guard: block bidding on a player who already has an agreed PENDING transfer
+  if (pending.some((pt) => pt.playerId === player.id && pt.status === 'PENDING')) {
+    const err = `${player.shortName} already has a pending transfer agreed.`;
+    return { offer: buildStubRejectedOffer(world, input, sellerClub.id, err), error: err };
+  }
+
+  // Guard: block duplicate concurrent active offers from the same club for the same player
+  if (
+    offers.some(
+      (o) =>
+        o.fromClubId === buyerClub.id &&
+        o.playerId === player.id &&
+        ACTIVE_BUDGET_OFFER_STATUSES.has(o.status),
+    )
+  ) {
+    const err = `${buyerClub.name} already has an active transfer offer for ${player.shortName}.`;
+    return { offer: buildStubRejectedOffer(world, input, sellerClub.id, err), error: err };
+  }
+
   const defaultLoanEnd = `${world.seasonYear + 1}-06-30`;
 
   const offer: TransferOffer = {
@@ -908,17 +928,26 @@ export function respondToTransferOffer(
   }
 
   if (input.action === 'REJECT') {
+    const isIncomingBid = offer.negotiationLog[0]?.actor === 'AI';
+    const rejectingClub =
+      actor === 'USER'
+        ? isIncomingBid
+          ? sellerClub
+          : buyerClub
+        : isIncomingBid
+          ? buyerClub
+          : sellerClub;
     offer.status = 'REJECTED';
     offer.lastActor = actor;
     offer.negotiationLog.push({
       round: offer.round,
       actor,
       action: 'REJECT',
-      summary: `${actor === 'USER' ? sellerClub.name : buyerClub.name} rejected the offer.`,
+      summary: `${rejectingClub.name} rejected the offer.`,
       date: world.currentDate,
     });
-    // Spec 5.4: slight morale drop if user rejects a big-club move for their player
-    if (actor === 'USER' && buyerClub.reputation > sellerClub.reputation + 400) {
+    // Spec 5.4: slight morale drop only when user rejects an incoming big-club bid for their own player
+    if (actor === 'USER' && isIncomingBid && buyerClub.reputation > sellerClub.reputation + 400) {
       player.morale = clamp(player.morale - rng.int(3, 6), 10, 100);
     }
     return { offer };
@@ -990,13 +1019,135 @@ export function respondToTransferOffer(
     offer.negotiationLog[0]?.actor === 'AI';
 
   if (userIsSellerCounteringAiBuyer) {
+    const val = calculatePlayerValuation(player, sellerClub, world.currentDate);
+    const otherOffers = offers.filter((o) => o.id !== offer.id);
+    const aiAvailable = Math.max(
+      0,
+      buyerClub.transferBudgetUsd -
+        computeReservedTransferBudgetUsd(buyerClub.id, otherOffers, world.pendingTransfers ?? []),
+    );
+
+    if (offer.offerType === 'LOAN') {
+      const requestedWageSplit = clamp(
+        Math.round(input.loanWageSplitPct ?? offer.loanWageSplitPct ?? 100),
+        0,
+        100,
+      );
+      const requestedMonthlyFee = Math.max(
+        0,
+        Math.round(input.monthlyLoanFeeUsd ?? offer.monthlyLoanFeeUsd ?? 0),
+      );
+      const requestedOptBuy =
+        input.optionalBuyFeeUsd !== undefined ? input.optionalBuyFeeUsd : offer.optionalBuyFeeUsd;
+      const requestedMandBuy =
+        input.mandatoryBuyFeeUsd !== undefined
+          ? input.mandatoryBuyFeeUsd
+          : offer.mandatoryBuyFeeUsd;
+
+      offer.round = nextRound;
+      offer.loanWageSplitPct = requestedWageSplit;
+      offer.monthlyLoanFeeUsd = requestedMonthlyFee;
+      offer.optionalBuyFeeUsd = requestedOptBuy;
+      offer.mandatoryBuyFeeUsd = requestedMandBuy;
+      offer.negotiationLog.push({
+        round: nextRound,
+        actor: 'USER',
+        action: 'COUNTER',
+        summary: `${sellerClub.name} countered: ${requestedWageSplit}% wages + ${formatUsdShort(requestedMonthlyFee)}/mo.`,
+        date: world.currentDate,
+      });
+
+      const loanTarget = computeLoanTarget(player, val.marketValueUsd);
+      const months = computeLoanDurationMonths(offer.createdDate, offer.loanEndDate);
+      const requestedLoanTotal = requestedMonthlyFee * months;
+      const monthlyWage = Math.max(2_000, player.wageWeeklyUsd * 4.33);
+      const requestedMonthlyVal =
+        monthlyWage * (requestedWageSplit / 100) + requestedMonthlyFee;
+      const aiMaxMonthlyVal =
+        (monthlyWage * (loanTarget.targetWageSplitPct / 100) + loanTarget.targetMonthlyFeeUsd) *
+        1.15;
+      const mandatoryTooHigh =
+        typeof requestedMandBuy === 'number' && requestedMandBuy > val.askingPriceUsd * 1.25;
+
+      if (
+        requestedLoanTotal <= aiAvailable &&
+        requestedMonthlyVal <= aiMaxMonthlyVal &&
+        !mandatoryTooHigh
+      ) {
+        const loanRes = resolveLoanPlayerWillingness(
+          offer,
+          player,
+          buyerClub,
+          sellerClub,
+          input.proposedPlayingTime,
+          world.currentDate,
+        );
+        return { offer, immediateLoanAccepted: loanRes.immediateLoanAccepted };
+      }
+
+      if (
+        requestedMonthlyVal > aiMaxMonthlyVal * 1.45 ||
+        requestedLoanTotal > Math.max(aiAvailable, 50_000) * 1.5 ||
+        (typeof requestedMandBuy === 'number' && requestedMandBuy > val.askingPriceUsd * 1.5)
+      ) {
+        offer.status = 'WALKED_AWAY';
+        offer.patience = 0;
+        offer.lastActor = 'AI';
+        offer.negotiationLog.push({
+          round: nextRound,
+          actor: 'AI',
+          action: 'WALKED_AWAY',
+          summary: `${buyerClub.name} walked away as your loan demands exceeded their valuation.`,
+          date: world.currentDate,
+        });
+        return { offer };
+      }
+
+      offer.patience = Math.max(0, offer.patience - rng.int(20, 35));
+      if (offer.patience <= 0 || nextRound >= MAX_NEGOTIATION_ROUNDS) {
+        offer.status = 'WALKED_AWAY';
+        offer.lastActor = 'AI';
+        offer.negotiationLog.push({
+          round: nextRound,
+          actor: 'AI',
+          action: 'WALKED_AWAY',
+          summary: `${buyerClub.name} ran out of patience and ended loan talks.`,
+          date: world.currentDate,
+        });
+        return { offer };
+      }
+
+      const maxAffordableMonthly =
+        months > 0 ? Math.floor(aiAvailable / months / 5_000) * 5_000 : 0;
+      offer.loanWageSplitPct = clamp(
+        Math.round((requestedWageSplit + loanTarget.targetWageSplitPct) / 2),
+        0,
+        100,
+      );
+      offer.monthlyLoanFeeUsd = Math.min(
+        maxAffordableMonthly,
+        Math.max(0, roundToStep((requestedMonthlyFee + loanTarget.targetMonthlyFeeUsd) / 2, 5_000)),
+      );
+      offer.status = 'COUNTERED';
+      offer.lastActor = 'AI';
+      offer.negotiationLog.push({
+        round: nextRound,
+        actor: 'AI',
+        action: 'COUNTER',
+        summary: `${buyerClub.name} came back with ${offer.loanWageSplitPct}% wages + ${formatUsdShort(offer.monthlyLoanFeeUsd)}/mo.`,
+        date: world.currentDate,
+      });
+      return { offer };
+    }
+
     const requestedUpfront = Math.max(
       0,
       Math.round(input.upfrontFeeUsd ?? offer.upfrontFeeUsd),
     );
     const requestedInstallments =
       input.installments !== undefined ? input.installments : offer.installments;
-    const requestedTotal = requestedUpfront + (requestedInstallments?.amountUsd ?? 0);
+    const installmentAmt = Math.max(0, requestedInstallments?.amountUsd ?? 0);
+    const requestedTotal = requestedUpfront + installmentAmt;
 
     offer.round = nextRound;
     offer.upfrontFeeUsd = requestedUpfront;
@@ -1007,16 +1158,11 @@ export function respondToTransferOffer(
       round: nextRound,
       actor: 'USER',
       action: 'COUNTER',
-      summary: `${sellerClub.name} countered asking for ${formatUsdShort(requestedUpfront)} upfront.`,
+      summary: `${sellerClub.name} countered asking for ${formatUsdShort(requestedUpfront)} upfront${installmentAmt > 0 ? ` + ${formatUsdShort(installmentAmt)} installments` : ''}.`,
       date: world.currentDate,
     });
 
-    const val = calculatePlayerValuation(player, sellerClub, world.currentDate);
     const aiTarget = Math.max(50_000, val.askingPriceUsd);
-    const otherOffers = offers.filter((o) => o.id !== offer.id);
-    const aiAvailable =
-      buyerClub.transferBudgetUsd -
-      computeReservedTransferBudgetUsd(buyerClub.id, otherOffers, world.pendingTransfers ?? []);
 
     if (requestedTotal <= aiAvailable && requestedTotal <= aiTarget * 1.15) {
       offer.status = 'ACCEPTED';
@@ -1031,7 +1177,11 @@ export function respondToTransferOffer(
       return { offer };
     }
 
-    if (requestedTotal > aiTarget * 1.45 || requestedTotal > aiAvailable * 1.35) {
+    if (
+      requestedTotal > aiTarget * 1.45 ||
+      requestedTotal > aiAvailable * 1.35 ||
+      aiAvailable < 25_000
+    ) {
       offer.status = 'WALKED_AWAY';
       offer.patience = 0;
       offer.lastActor = 'AI';
@@ -1059,18 +1209,35 @@ export function respondToTransferOffer(
       return { offer };
     }
 
-    const aiCounterUpfront = Math.min(
-      aiAvailable,
-      roundTransferAmount((requestedUpfront + aiTarget) / 2),
+    const rawCounterTotal = roundTransferAmount(
+      (requestedTotal + Math.min(aiTarget, requestedTotal)) / 2,
     );
-    offer.upfrontFeeUsd = Math.max(25_000, aiCounterUpfront);
+    const cappedCounterTotal = Math.min(
+      aiAvailable,
+      requestedTotal,
+      Math.max(25_000, rawCounterTotal),
+    );
+    if (installmentAmt > 0 && installmentAmt >= cappedCounterTotal) {
+      const scaledInstallment = Math.min(
+        cappedCounterTotal,
+        roundTransferAmount(cappedCounterTotal * 0.5),
+      );
+      offer.installments =
+        scaledInstallment > 0 && requestedInstallments
+          ? { ...requestedInstallments, amountUsd: scaledInstallment }
+          : null;
+      offer.upfrontFeeUsd = Math.max(0, cappedCounterTotal - scaledInstallment);
+    } else {
+      offer.installments = requestedInstallments;
+      offer.upfrontFeeUsd = Math.max(0, cappedCounterTotal - installmentAmt);
+    }
     offer.status = 'COUNTERED';
     offer.lastActor = 'AI';
     offer.negotiationLog.push({
       round: nextRound,
       actor: 'AI',
       action: 'COUNTER',
-      summary: `${buyerClub.name} came back with ${formatUsdShort(offer.upfrontFeeUsd)} upfront.`,
+      summary: `${buyerClub.name} came back with ${formatUsdShort(offer.upfrontFeeUsd)} upfront${offer.installments?.amountUsd ? ` + ${formatUsdShort(offer.installments.amountUsd)} installments` : ''}.`,
       date: world.currentDate,
     });
     return { offer };
@@ -1322,6 +1489,25 @@ export function startContractNegotiation(
     return { error: 'Club not found.' };
   }
 
+  // Guard: block duplicate concurrent active contract negotiations for the same (club, player) or linkedOfferId
+  const existingActiveNegotiation = (world.contractNegotiations ?? []).find(
+    (n) =>
+      (n.status === 'OPEN' || n.status === 'COUNTERED') &&
+      ((n.clubId === club.id && n.playerId === player.id) ||
+        (input.linkedOfferId != null && n.linkedOfferId === input.linkedOfferId)),
+  );
+  if (existingActiveNegotiation) {
+    return { error: 'An active contract negotiation is already open for this player.' };
+  }
+
+  // Guard: block starting non-renewal contract talks if player already has a PENDING transfer
+  if (
+    input.negotiationType !== 'RENEWAL' &&
+    (world.pendingTransfers ?? []).some((pt) => pt.playerId === player.id && pt.status === 'PENDING')
+  ) {
+    return { error: `${player.shortName} already has a pending transfer agreed.` };
+  }
+
   let linkedOffer: TransferOffer | undefined;
   let currentClub: Club | undefined = world.clubs.find((c) => c.id === player.clubId);
 
@@ -1530,11 +1716,30 @@ export function submitContractOffer(
   };
 
   // Budget & Wage Cap Gate (Spec 5.5) — validate without burning a negotiation round
+  const activeBuyoutLoan =
+    negotiation.negotiationType === 'TRANSFER' && !negotiation.linkedOfferId
+      ? (world.activeLoans ?? []).find(
+          (l) =>
+            l.playerId === player.id &&
+            l.borrowingClubId === club.id &&
+            l.status === 'ACTIVE',
+        )
+      : undefined;
+
   const currentWeeklySpend = computeClubWeeklyWageSpend(world, club.id);
-  const wageDelta =
-    negotiation.negotiationType === 'RENEWAL'
-      ? sanitizedProposal.wageWeeklyUsd - player.wageWeeklyUsd
-      : sanitizedProposal.wageWeeklyUsd;
+  let currentPlayerWeeklyCost = 0;
+  if (negotiation.negotiationType === 'RENEWAL') {
+    currentPlayerWeeklyCost = player.wageWeeklyUsd;
+  } else if (activeBuyoutLoan) {
+    const splitPct = clamp(
+      activeBuyoutLoan.wageSplitPct ?? player.loanInfo?.wageSplitPct ?? 100,
+      0,
+      100,
+    );
+    currentPlayerWeeklyCost = Math.round(player.wageWeeklyUsd * (splitPct / 100));
+  }
+
+  const wageDelta = sanitizedProposal.wageWeeklyUsd - currentPlayerWeeklyCost;
   if (currentWeeklySpend + wageDelta > club.wageBudgetWeeklyUsd) {
     return {
       negotiation,
@@ -1543,18 +1748,23 @@ export function submitContractOffer(
     };
   }
 
-  if (sanitizedProposal.signingBonusUsd > 0) {
+  const buyoutFeeUsd = Math.max(0, activeBuyoutLoan?.optionalBuyFeeUsd ?? 0);
+  if (sanitizedProposal.signingBonusUsd > 0 || buyoutFeeUsd > 0) {
     const reserved = computeReservedTransferBudgetUsd(
       club.id,
       world.transferOffers ?? [],
       world.pendingTransfers ?? [],
     );
-    const availableForSigning = Math.max(0, club.transferBudgetUsd - reserved);
-    if (sanitizedProposal.signingBonusUsd > availableForSigning) {
+    const availableForDeal = Math.max(0, club.transferBudgetUsd - reserved);
+    const totalUpfrontNeeded = buyoutFeeUsd + sanitizedProposal.signingBonusUsd;
+    if (totalUpfrontNeeded > availableForDeal) {
       return {
         negotiation,
         signed: false,
-        error: `Signing bonus (${formatUsdShort(sanitizedProposal.signingBonusUsd)}) exceeds remaining unreserved transfer budget (${formatUsdShort(availableForSigning)}).`,
+        error:
+          buyoutFeeUsd > 0
+            ? `Optional buyout fee (${formatUsdShort(buyoutFeeUsd)}) plus signing bonus (${formatUsdShort(sanitizedProposal.signingBonusUsd)}) exceeds remaining unreserved transfer budget (${formatUsdShort(availableForDeal)}).`
+            : `Signing bonus (${formatUsdShort(sanitizedProposal.signingBonusUsd)}) exceeds remaining unreserved transfer budget (${formatUsdShort(availableForDeal)}).`,
       };
     }
   }

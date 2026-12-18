@@ -942,4 +942,391 @@ describe('Multi-Round Agent Contract Room', () => {
     );
     expect(splitBidB.offer).toEqual(splitBid.offer);
   });
+
+  it('Fix Round 1 (Finding 1): handles incoming AI loan counters and installment-bearing permanent counters within buyer budget', () => {
+    const world = makeTestWorld(70);
+    const userClub = world.clubs.find((c) => c.id === 'club-eng-t1-01')!;
+    const aiClub = world.clubs.find((c) => c.id === 'club-eng-t1-02')!;
+    userClub.transferBudgetUsd = 100_000_000;
+    aiClub.transferBudgetUsd = 50_000_000;
+
+    // 1A: Incoming AI LOAN counter — outrageous ask must walk away (not auto-accept)
+    const userYoung = world.players.find(
+      (p) => p.clubId === userClub.id && p.agreedPlayingTime === 'YOUTH_PROSPECT',
+    )!;
+    userYoung.transferStatus = 'LOAN_LISTED';
+    const incomingLoan = createTransferOffer(
+      world,
+      {
+        fromClubId: aiClub.id,
+        playerId: userYoung.id,
+        offerType: 'LOAN',
+        loanWageSplitPct: 50,
+        monthlyLoanFeeUsd: 0,
+        loanEndDate: '2026-06-30',
+        actor: 'AI',
+      },
+      createRng(1001),
+    );
+    expect(incomingLoan.error).toBeUndefined();
+
+    const crazyLoanCounter = respondToTransferOffer(
+      world,
+      incomingLoan.offer.id,
+      'USER',
+      {
+        action: 'COUNTER',
+        loanWageSplitPct: 100,
+        monthlyLoanFeeUsd: 2_000_000,
+      },
+      createRng(1002),
+    );
+    expect(crazyLoanCounter.offer.status).toBe('WALKED_AWAY');
+    expect(crazyLoanCounter.offer.loanWageSplitPct).toBe(100);
+    expect(crazyLoanCounter.offer.monthlyLoanFeeUsd).toBe(2_000_000);
+
+    // 1A (cont): Reasonable incoming AI LOAN counter updates terms & runs player willingness check
+    const userYoung2 = world.players.find(
+      (p) => p.clubId === userClub.id && p.id !== userYoung.id && p.primaryPosition !== 'GK',
+    )!;
+    userYoung2.transferStatus = 'LOAN_LISTED';
+    const incomingLoan2 = createTransferOffer(
+      world,
+      {
+        fromClubId: aiClub.id,
+        playerId: userYoung2.id,
+        offerType: 'LOAN',
+        loanWageSplitPct: 50,
+        monthlyLoanFeeUsd: 0,
+        loanEndDate: '2026-06-30',
+        actor: 'AI',
+      },
+      createRng(1003),
+    );
+    const fairLoanCounter = respondToTransferOffer(
+      world,
+      incomingLoan2.offer.id,
+      'USER',
+      {
+        action: 'COUNTER',
+        loanWageSplitPct: 60,
+        monthlyLoanFeeUsd: 0,
+        proposedPlayingTime: 'REGULAR_STARTER',
+      },
+      createRng(1004),
+    );
+    expect(fairLoanCounter.offer.loanWageSplitPct).toBe(60);
+    expect(fairLoanCounter.immediateLoanAccepted).toBe(true);
+    expect(fairLoanCounter.offer.status).toBe('ACCEPTED');
+
+    // 1B: Incoming AI PERMANENT counter with installments stays <= seller ask and <= aiAvailable
+    const userStarter = world.players.find(
+      (p) =>
+        p.clubId === userClub.id &&
+        p.id !== userYoung.id &&
+        p.id !== userYoung2.id &&
+        p.primaryPosition !== 'GK',
+    )!;
+    const starterVal = calculatePlayerValuation(userStarter, userClub, world.currentDate);
+    const sellerAskUpfront = Math.round((starterVal.askingPriceUsd * 0.75) / 25_000) * 25_000;
+    const sellerAskInst = Math.round((starterVal.askingPriceUsd * 0.5) / 25_000) * 25_000;
+    const sellerAskTotal = sellerAskUpfront + sellerAskInst;
+    aiClub.transferBudgetUsd = Math.round((sellerAskTotal * 0.92) / 25_000) * 25_000;
+
+    const incomingPerm = createTransferOffer(
+      world,
+      {
+        fromClubId: aiClub.id,
+        playerId: userStarter.id,
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: Math.round((starterVal.askingPriceUsd * 0.5) / 25_000) * 25_000,
+        installments: { amountUsd: sellerAskInst, months: 24 },
+        actor: 'AI',
+      },
+      createRng(1005),
+    );
+    const permCounter = respondToTransferOffer(
+      world,
+      incomingPerm.offer.id,
+      'USER',
+      {
+        action: 'COUNTER',
+        upfrontFeeUsd: sellerAskUpfront,
+        installments: { amountUsd: sellerAskInst, months: 24 },
+      },
+      createRng(1006),
+    );
+    expect(permCounter.offer.status).toBe('COUNTERED');
+    const aiCounterTotal =
+      permCounter.offer.upfrontFeeUsd + (permCounter.offer.installments?.amountUsd ?? 0);
+    expect(aiCounterTotal).toBeLessThanOrEqual(sellerAskTotal);
+    expect(aiCounterTotal).toBeLessThanOrEqual(aiClub.transferBudgetUsd);
+
+    // Accepting the AI buyer's counter MUST pass budget verification cleanly
+    const permAccepted = respondToTransferOffer(
+      world,
+      incomingPerm.offer.id,
+      'USER',
+      { action: 'ACCEPT' },
+      createRng(1007),
+    );
+    expect(permAccepted.error).toBeUndefined();
+    expect(permAccepted.offer.status).toBe('ACCEPTED');
+  });
+
+  it('Fix Round 1 (Finding 2): attributes REJECT to the right club and only penalizes morale on incoming big-club bids', () => {
+    const world = makeTestWorld(71);
+    const bigClub = world.clubs.find((c) => c.id === 'club-eng-t1-01')!;
+    const smallerClub = world.clubs.find((c) => c.id === 'club-eng-t1-15')!;
+    bigClub.transferBudgetUsd = 100_000_000;
+
+    // Outgoing user bid countered by AI seller -> user REJECT logs buyerClub and does NOT drop AI player's morale
+    const aiPlayer = world.players.find(
+      (p) => p.clubId === smallerClub.id && p.primaryPosition !== 'GK',
+    )!;
+    aiPlayer.releaseClauseUsd = null;
+    aiPlayer.morale = 80;
+    const val = calculatePlayerValuation(aiPlayer, smallerClub, world.currentDate);
+    const outgoing = createTransferOffer(
+      world,
+      {
+        fromClubId: bigClub.id,
+        playerId: aiPlayer.id,
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: Math.round((val.askingPriceUsd * 0.8) / 25_000) * 25_000,
+      },
+      createRng(1008),
+    );
+    expect(outgoing.offer.status).toBe('COUNTERED');
+
+    const userRejectsOutgoing = respondToTransferOffer(
+      world,
+      outgoing.offer.id,
+      'USER',
+      { action: 'REJECT' },
+      createRng(1009),
+    );
+    expect(userRejectsOutgoing.offer.status).toBe('REJECTED');
+    expect(aiPlayer.morale).toBe(80);
+    const outLog =
+      userRejectsOutgoing.offer.negotiationLog[userRejectsOutgoing.offer.negotiationLog.length - 1]!;
+    expect(outLog.summary).toContain(bigClub.name);
+    expect(outLog.summary).not.toContain(smallerClub.name);
+
+    // Incoming AI big-club bid for user (smallerClub) player -> user REJECT logs smallerClub and drops morale
+    const userOwnPlayer = world.players.find(
+      (p) => p.clubId === smallerClub.id && p.id !== aiPlayer.id && p.primaryPosition !== 'GK',
+    )!;
+    userOwnPlayer.morale = 80;
+    const incomingBigBid = createTransferOffer(
+      world,
+      {
+        fromClubId: bigClub.id,
+        playerId: userOwnPlayer.id,
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: 5_000_000,
+        actor: 'AI',
+      },
+      createRng(1010),
+    );
+    const userRejectsIncoming = respondToTransferOffer(
+      world,
+      incomingBigBid.offer.id,
+      'USER',
+      { action: 'REJECT' },
+      createRng(1011),
+    );
+    expect(userRejectsIncoming.offer.status).toBe('REJECTED');
+    expect(userOwnPlayer.morale).toBeLessThan(80);
+    const inLog =
+      userRejectsIncoming.offer.negotiationLog[userRejectsIncoming.offer.negotiationLog.length - 1]!;
+    expect(inLog.summary).toContain(smallerClub.name);
+  });
+
+  it('Fix Round 1 (Finding 3): optional-buy loan negotiation avoids wage double-counting and reserves optionalBuyFeeUsd against signingBonusUsd', () => {
+    const world = makeTestWorld(72);
+    const userClub = world.clubs.find((c) => c.id === 'club-eng-t1-01')!;
+    const parentClub = world.clubs.find((c) => c.id === 'club-eng-t1-15')!;
+
+    const loanedIn = world.players.find(
+      (p) => p.clubId === parentClub.id && p.primaryPosition !== 'GK',
+    )!;
+    loanedIn.clubId = userClub.id;
+    loanedIn.wageWeeklyUsd = 40_000;
+    loanedIn.loanInfo = {
+      parentClubId: parentClub.id,
+      startDate: '2025-07-01',
+      endDate: '2026-06-30',
+      wageSplitPct: 100,
+      monthlyFeeUsd: 0,
+      optionalBuyFeeUsd: 10_000_000,
+      mandatoryBuyFeeUsd: null,
+      recallable: false,
+    };
+    const buyoutLoan: ActiveLoan = {
+      id: 'loan-buyout-fix',
+      playerId: loanedIn.id,
+      parentClubId: parentClub.id,
+      borrowingClubId: userClub.id,
+      startDate: '2025-07-01',
+      endDate: '2026-06-30',
+      wageSplitPct: 100,
+      monthlyFeeUsd: 0,
+      optionalBuyFeeUsd: 10_000_000,
+      mandatoryBuyFeeUsd: null,
+      recallable: false,
+      preAgreedContract: null,
+      status: 'ACTIVE',
+    };
+    world.activeLoans = [buyoutLoan];
+    userClub.transferBudgetUsd = 10_500_000; // $10M buyout + $500k left for signing bonus
+
+    const currentSquadStaffWages =
+      world.players
+        .filter((p) => p.clubId === userClub.id)
+        .reduce((s, p) => s + p.wageWeeklyUsd, 0) +
+      world.staff
+        .filter((s) => s.clubId === userClub.id)
+        .reduce((s, st) => s + st.wageWeeklyUsd, 0);
+    // Only $15k headroom above current spend (which already includes loanedIn's $40k/wk)
+    userClub.wageBudgetWeeklyUsd = currentSquadStaffWages + 15_000;
+
+    const buyoutStart = startContractNegotiation(
+      world,
+      {
+        playerId: loanedIn.id,
+        clubId: userClub.id,
+        negotiationType: 'TRANSFER',
+        linkedLoanId: buyoutLoan.id,
+      },
+      createRng(1012),
+    );
+    expect(buyoutStart.error).toBeUndefined();
+    const buyoutNeg = buyoutStart.negotiation!;
+
+    // $10M optionalBuyFeeUsd + $1M signingBonusUsd = $11M > $10.5M budget -> MUST fail cleanly
+    const overSigning = submitContractOffer(
+      world,
+      buyoutNeg.id,
+      {
+        ...buyoutNeg.currentDemand,
+        wageWeeklyUsd: 45_000,
+        signingBonusUsd: 1_000_000,
+      },
+      createRng(1013),
+    );
+    expect(overSigning.error).toBeDefined();
+    expect(overSigning.signed).toBe(false);
+
+    // Wage $45k (+$5k delta <= $15k headroom) and $200k signing bonus ($10.2M <= $10.5M) -> passes gates!
+    const validBuyoutOffer = submitContractOffer(
+      world,
+      buyoutNeg.id,
+      {
+        ...buyoutNeg.currentDemand,
+        wageWeeklyUsd: 45_000,
+        signingBonusUsd: 200_000,
+      },
+      createRng(1014),
+    );
+    expect(validBuyoutOffer.error).toBeUndefined();
+  });
+
+  it('Fix Round 1 (Finding 4): blocks duplicate active offers, duplicate active contract negotiations, and bids on PENDING transfers', () => {
+    const world = makeTestWorld(73);
+    const userClub = world.clubs.find((c) => c.id === 'club-eng-t1-01')!;
+    const aiClub = world.clubs.find((c) => c.id === 'club-eng-t1-02')!;
+    const lowerClub = world.clubs.find((c) => c.id === 'club-eng-t1-15')!;
+    userClub.transferBudgetUsd = 50_000_000;
+
+    const targets = world.players.filter(
+      (p) => p.clubId === lowerClub.id && p.primaryPosition !== 'GK',
+    );
+    const dupTarget = targets[0]!;
+    const pendingTarget = targets[1]!;
+    dupTarget.releaseClauseUsd = 3_000_000;
+
+    const firstOffer = createTransferOffer(
+      world,
+      {
+        fromClubId: userClub.id,
+        playerId: dupTarget.id,
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: 3_000_000,
+      },
+      createRng(1015),
+    );
+    expect(firstOffer.error).toBeUndefined();
+    expect(firstOffer.offer.status).toBe('CONTRACT_STAGE');
+
+    // Duplicate concurrent offer from same club for same player -> blocked
+    const duplicateOffer = createTransferOffer(
+      world,
+      {
+        fromClubId: userClub.id,
+        playerId: dupTarget.id,
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: 3_000_000,
+      },
+      createRng(1016),
+    );
+    expect(duplicateOffer.error).toBeDefined();
+
+    // First contract negotiation succeeds; duplicate for same (clubId, playerId) / linkedOfferId -> blocked
+    const firstNeg = startContractNegotiation(
+      world,
+      {
+        playerId: dupTarget.id,
+        clubId: userClub.id,
+        negotiationType: 'TRANSFER',
+        linkedOfferId: firstOffer.offer.id,
+      },
+      createRng(1017),
+    );
+    expect(firstNeg.error).toBeUndefined();
+
+    const dupNeg = startContractNegotiation(
+      world,
+      {
+        playerId: dupTarget.id,
+        clubId: userClub.id,
+        negotiationType: 'TRANSFER',
+        linkedOfferId: firstOffer.offer.id,
+      },
+      createRng(1018),
+    );
+    expect(dupNeg.negotiation).toBeUndefined();
+    expect(dupNeg.error).toBeDefined();
+
+    // Bidding on a player who already has a PENDING PendingTransfer -> blocked
+    world.pendingTransfers = [
+      {
+        id: 'pt-block-1',
+        playerId: pendingTarget.id,
+        fromClubId: lowerClub.id,
+        toClubId: aiClub.id,
+        transferType: 'PERMANENT',
+        effectiveDate: '2026-01-01',
+        feeUsd: 5_000_000,
+        installmentAmountUsd: 0,
+        installmentMonths: 0,
+        bonuses: {},
+        sellOnPct: 0,
+        contractTerms: null,
+        loanTerms: null,
+        status: 'PENDING',
+      },
+    ];
+    const bidOnPending = createTransferOffer(
+      world,
+      {
+        fromClubId: userClub.id,
+        playerId: pendingTarget.id,
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: 10_000_000,
+      },
+      createRng(1019),
+    );
+    expect(bidOnPending.error).toBeDefined();
+  });
 });
