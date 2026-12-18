@@ -400,7 +400,15 @@ function deriveAgeFromBirthdate(
   const birthYear = Number(match[1]);
   const birthMonth = Number(match[2]);
   const birthDay = Number(match[3]);
-  if (!Number.isFinite(birthYear) || !Number.isFinite(birthMonth) || !Number.isFinite(birthDay)) {
+  if (
+    !Number.isFinite(birthYear) ||
+    !Number.isFinite(birthMonth) ||
+    !Number.isFinite(birthDay) ||
+    birthMonth < 1 ||
+    birthMonth > 12 ||
+    birthDay < 1 ||
+    birthDay > 31
+  ) {
     return undefined;
   }
   // Reference start-of-season date: August 1st of seasonYear
@@ -505,7 +513,7 @@ export function parseEaFcCsvToPack(
     }
 
     const genderRaw = getFirstHeaderValue(rowMap, ['gender', 'sex', 'division'])?.value;
-    if (genderRaw && /\b(women|woman|female)\b|women's/i.test(genderRaw)) {
+    if (genderRaw && /\b(womens?|woman|females?)\b|women['’]s/i.test(genderRaw)) {
       womenRowsSkipped++;
       rowsSkipped++;
       continue;

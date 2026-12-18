@@ -48,7 +48,7 @@ function isSafeEntryPath(name: string): boolean {
 function findEocdOffset(buf: Buffer): number {
   const minOffset = Math.max(0, buf.length - 65_557);
   for (let i = buf.length - 22; i >= minOffset; i--) {
-    if (buf.readUInt32LE(i) === EOCD_SIG) {
+    if (buf.readUInt32LE(i) === EOCD_SIG && i + 22 + buf.readUInt16LE(i + 20) === buf.length) {
       return i;
     }
   }
@@ -86,6 +86,7 @@ export function listZipEntries(buf: Buffer): ZipEntryMeta[] {
     if (buf.readUInt32LE(cursor) !== CD_SIG) {
       throw new ZipExtractError('Invalid ZIP archive: corrupt Central Directory signature.');
     }
+    const flags = buf.readUInt16LE(cursor + 8);
     const method = buf.readUInt16LE(cursor + 10);
     const compressedSize = buf.readUInt32LE(cursor + 20);
     const uncompressedSize = buf.readUInt32LE(cursor + 24);
@@ -102,6 +103,18 @@ export function listZipEntries(buf: Buffer): ZipEntryMeta[] {
 
     const name = buf.subarray(nameStart, nameEnd).toString('utf8');
     if (isSafeEntryPath(name)) {
+      if ((flags & 0x0001) !== 0) {
+        throw new ZipExtractError(`Encrypted ZIP entries are not supported ("${name}").`);
+      }
+      if (
+        compressedSize === 0xffffffff ||
+        uncompressedSize === 0xffffffff ||
+        localHeaderOffset === 0xffffffff
+      ) {
+        throw new ZipExtractError(
+          `ZIP64 entry "${name}" is not supported; please upload the extracted CSV.`,
+        );
+      }
       entries.push({
         name,
         compressedSize,
@@ -120,8 +133,8 @@ export function listZipEntries(buf: Buffer): ZipEntryMeta[] {
 function scoreCsvCandidate(entry: ZipEntryMeta): number {
   const lower = entry.name.toLowerCase();
   let score = 0;
-  if (/(^|[^a-z])(women|woman|female)([^a-z]|$)/i.test(lower)) score -= 100;
-  if (/(^|[^a-z])(men|male)([^a-z]|$)/i.test(lower)) score += 50;
+  if (/(^|[^a-z])(womens?|woman|females?)([^a-z]|$)/i.test(lower)) score -= 100;
+  if (/(^|[^a-z])(mens?|males?)([^a-z]|$)/i.test(lower)) score += 50;
   if (/player|rating|fc2|fifa|sofifa/i.test(lower)) score += 25;
   if (/team|club|coach|manager|nation/i.test(lower) && !/player/i.test(lower)) score -= 20;
   return score;

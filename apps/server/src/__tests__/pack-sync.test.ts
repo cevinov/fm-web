@@ -112,6 +112,21 @@ describe('Zero-dependency ZIP CSV extractor', () => {
     expect(explicit.csvText).toContain('Stored Player');
   });
 
+  it('prefers mens_players.csv over womens_players.csv and rejects encrypted entries', () => {
+    const zip = buildTestZip([
+      { name: 'womens_players.csv', content: 'name,club\nSam Kerr,Chelsea\n'.repeat(20), method: 8 },
+      { name: 'mens_players.csv', content: 'name,club\nCole Palmer,Chelsea\n', method: 8 },
+    ]);
+    const picked = extractCsvFromZip(zip);
+    expect(picked.fileName).toBe('mens_players.csv');
+
+    // Flip general purpose bit 0 (encrypted) in Central Directory entry
+    const encZip = Buffer.from(buildTestZip([{ name: 'players.csv', content: 'a,b\n1,2\n', method: 0 }]));
+    const cdPos = encZip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    encZip.writeUInt16LE(0x0001, cdPos + 8);
+    expect(() => extractCsvFromZip(encZip)).toThrow(/encrypted/i);
+  });
+
   it('rejects zip-bomb entries exceeding maxUncompressedBytes', () => {
     const bigCsv = 'a,b,c\n' + '1,2,3\n'.repeat(2000);
     const zip = buildTestZip([{ name: 'players.csv', content: bigCsv, method: 8 }]);
@@ -143,6 +158,57 @@ describe('SSRF-safe HTTPS remote fetcher', () => {
         { address: '192.168.1.10', family: 4 },
       ]),
     ).rejects.toThrow(/private|blocked|local/i);
+    await expect(assertSafeRemoteUrl('https://localhost./a.csv', publicLookup)).rejects.toThrow(
+      /private|blocked|local/i,
+    );
+  });
+
+  it('blocks IPv6 loopback, ULA, link-local, NAT64, and hex-normalized IPv4-mapped IPv6 addresses', async () => {
+    const blockedUrls = [
+      'https://[::1]/a.csv',
+      'https://[::ffff:127.0.0.1]/a.csv',
+      'https://[::ffff:169.254.169.254]/latest',
+      'https://[::ffff:10.0.0.1]/a.csv',
+      'https://[64:ff9b::127.0.0.1]/a.csv',
+      'https://[fe80::1]/a.csv',
+      'https://[fc00::1]/a.csv',
+    ];
+    for (const url of blockedUrls) {
+      await expect(assertSafeRemoteUrl(url, publicLookup)).rejects.toThrow(
+        /private|blocked|local/i,
+      );
+    }
+    await expect(
+      assertSafeRemoteUrl('https://ipv6-loopback.example/a.csv', async () => [
+        { address: '0:0:0:0:0:0:0:1', family: 6 },
+      ]),
+    ).rejects.toThrow(/private|blocked|local/i);
+
+    // Public IPv6 and non-ULA 00fc::1 should be allowed
+    await expect(assertSafeRemoteUrl('https://[2606:4700:4700::1111]/a.csv', publicLookup)).resolves.toBeInstanceOf(URL);
+    await expect(assertSafeRemoteUrl('https://[fc::1]/a.csv', publicLookup)).resolves.toBeInstanceOf(URL);
+  });
+
+  it('handles malformed redirect Location and keeps direct-URL 401 errors generic', async () => {
+    const badLocFetch: typeof fetch = async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: 'http://[::1' },
+      });
+    await expect(
+      fetchSafeRemoteBuffer('https://example.com/pack.csv', {
+        fetchFn: badLocFetch,
+        lookupFn: publicLookup,
+      }),
+    ).rejects.toThrow(/invalid Location/i);
+
+    const deniedFetch: typeof fetch = async () => new Response('nope', { status: 403 });
+    await expect(
+      fetchSafeRemoteBuffer('https://example.com/private.csv', {
+        fetchFn: deniedFetch,
+        lookupFn: publicLookup,
+      }),
+    ).rejects.not.toThrow(/kaggle/i);
   });
 
   it('strips Authorization on cross-origin redirect and blocks redirects to private hosts', async () => {
@@ -275,6 +341,23 @@ describe('Kaggle Credentials & 1-Click Pack Sync REST API', () => {
     });
     expect(del.statusCode).toBe(200);
     expect(del.json()).toEqual({ configured: false, source: 'none', username: null });
+
+    // Reject ':' in username or control characters in kaggleJson
+    const badColon = await app.inject({
+      method: 'PUT',
+      url: '/api/settings/kaggle',
+      headers: { cookie },
+      payload: { kaggleJson: JSON.stringify({ username: 'bad:user', key: 'valid_key' }) },
+    });
+    expect(badColon.statusCode).toBe(400);
+
+    const badNewline = await app.inject({
+      method: 'PUT',
+      url: '/api/settings/kaggle',
+      headers: { cookie },
+      payload: { username: 'alice', key: 'secret\r\nX-Injected: 1' },
+    });
+    expect(badNewline.statusCode).toBe(400);
 
     await app.close();
   });

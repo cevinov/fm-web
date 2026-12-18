@@ -202,6 +202,7 @@ export function PackManagerPanel({
         : { username: kaggleUsername.trim(), key: kaggleKey.trim() };
       const st = await apiClient.saveKaggleCredentials(payload);
       setKaggleStatus(st);
+      setKaggleUsername(st.username ?? '');
       setKaggleKey('');
       setKaggleJsonInput('');
       setShowCredsForm(false);
@@ -218,6 +219,7 @@ export function PackManagerPanel({
     try {
       const st = await apiClient.deleteKaggleCredentials();
       setKaggleStatus(st);
+      setKaggleUsername(st.username ?? '');
       setKaggleKey('');
     } catch (err) {
       reportError(err, 'Failed to clear Kaggle credentials.');
@@ -482,6 +484,8 @@ export function PackManagerPanel({
                       onChange={(e) => setKaggleJsonInput(e.target.value)}
                       placeholder='{"username":"yourname","key":"your_api_key"}'
                       aria-label="Kaggle JSON"
+                      autoComplete="off"
+                      spellCheck={false}
                       className="flex-1 rounded border border-[#293750] bg-[#0b0f17] px-2.5 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
                     />
                     <button
@@ -541,6 +545,7 @@ export function PackManagerPanel({
                       setDatasetSlug(preset.slug);
                       setKagglePackName(preset.name);
                       setKaggleSeasonYear(preset.seasonYear);
+                      setKaggleCsvFile('');
                     }}
                     className={`rounded border p-2 text-left transition-colors ${
                       active

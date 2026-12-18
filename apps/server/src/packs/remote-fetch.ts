@@ -35,16 +35,81 @@ function isBlockedIpv4(ip: string): boolean {
   return false;
 }
 
-function isBlockedIpv6(rawIp: string): boolean {
-  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, '');
-  if (ip === '::' || ip === '::1') return true;
-  if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // fc00::/7 ULA
-  if (/^fe[89ab]/i.test(ip)) return true; // fe80::/10 link-local
-  if (ip.startsWith('ff')) return true; // ff00::/8 multicast
-  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) {
-    return isBlockedIpv4(mapped[1]);
+function parseIpv6Hextets(rawIp: string): number[] | null {
+  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!ip) return null;
+
+  const doubleColonParts = ip.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSegment = (segment: string): number[] | null => {
+    if (!segment) return [];
+    const tokens = segment.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes('.')) {
+        // Dotted-decimal IPv4 tail must appear only as the final token
+        if (i !== tokens.length - 1) return null;
+        const octets = tok.split('.').map((n) => Number(n));
+        if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
+          return null;
+        }
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const groups = parseSegment(doubleColonParts[0]);
+    return groups && groups.length === 8 ? groups : null;
   }
+
+  const left = parseSegment(doubleColonParts[0]);
+  const right = parseSegment(doubleColonParts[1]);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6(rawIp: string): boolean {
+  const g = parseIpv6Hextets(rawIp);
+  if (!g) return true; // Fail closed on unparseable IPv6
+
+  const allZeroFirst6 =
+    g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0;
+  // Unspecified (::) and loopback (::1)
+  if (allZeroFirst6 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+
+  // ULA fc00::/7, Link-local fe80::/10, Site-local (deprecated) fec0::/10, Multicast ff00::/8
+  if ((g[0] & 0xfe00) === 0xfc00) return true;
+  if ((g[0] & 0xffc0) === 0xfe80) return true;
+  if ((g[0] & 0xffc0) === 0xfec0) return true;
+  if ((g[0] & 0xff00) === 0xff00) return true;
+
+  // Embedded IPv4 prefixes:
+  // - IPv4-mapped (::ffff:0:0/96)
+  // - IPv4-translated (::ffff:0:0:0/96)
+  // - Deprecated IPv4-compatible (::/96)
+  // - NAT64 well-known prefix (64:ff9b::/96)
+  const isIpv4Mapped =
+    g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff;
+  const isIpv4Translated =
+    g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0;
+  const isIpv4Compat = allZeroFirst6;
+  const isNat64 =
+    g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0;
+
+  if (isIpv4Mapped || isIpv4Translated || isIpv4Compat || isNat64) {
+    const embeddedIpv4 = `${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`;
+    return isBlockedIpv4(embeddedIpv4);
+  }
+
   return false;
 }
 
@@ -83,7 +148,7 @@ export async function assertSafeRemoteUrl(
     throw new RemoteFetchError('Embedded credentials in URLs are not allowed.');
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
   if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
     throw new RemoteFetchError(`Blocked local or private host: "${parsed.hostname}".`);
   }
@@ -165,6 +230,7 @@ export async function fetchSafeRemoteBuffer(
     }
 
     if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
       const location = response.headers.get('location');
       if (!location) {
         throw new RemoteFetchError(`Upstream redirect (${response.status}) missing Location header.`, 502);
@@ -172,7 +238,13 @@ export async function fetchSafeRemoteBuffer(
       if (hop === maxRedirects) {
         throw new RemoteFetchError('Too many redirects while downloading remote pack.', 502);
       }
-      const nextUrl = await assertSafeRemoteUrl(new URL(location, currentUrl).toString(), lookupFn);
+      let resolvedLocation: string;
+      try {
+        resolvedLocation = new URL(location, currentUrl).toString();
+      } catch {
+        throw new RemoteFetchError('Upstream redirect returned an invalid Location header.', 502);
+      }
+      const nextUrl = await assertSafeRemoteUrl(resolvedLocation, lookupFn);
       if (nextUrl.origin !== currentUrl.origin) {
         const nextHeaders: Record<string, string> = {};
         for (const [k, v] of Object.entries(currentHeaders)) {
@@ -188,10 +260,11 @@ export async function fetchSafeRemoteBuffer(
     }
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       const upstreamStatus = response.status;
       if (upstreamStatus === 401 || upstreamStatus === 403) {
         throw new RemoteFetchError(
-          `Remote server rejected credentials (${upstreamStatus}). Verify your Kaggle username & API key.`,
+          `Remote server denied access (HTTP ${upstreamStatus}).`,
           401,
         );
       }
@@ -205,6 +278,7 @@ export async function fetchSafeRemoteBuffer(
     if (contentLengthHeader) {
       const declaredLen = Number(contentLengthHeader);
       if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+        await response.body?.cancel().catch(() => {});
         throw new RemoteFetchError(`Remote file exceeds maximum download size limit (${maxBytes} bytes).`, 413);
       }
     }

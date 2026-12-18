@@ -36,27 +36,39 @@ const KAGGLE_USER_SETTING_KEY = 'kaggle_username';
 const KAGGLE_KEY_SETTING_KEY = 'kaggle_key';
 const KAGGLE_SLUG_RE = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 
+const kaggleCredentialsSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .refine((v) => !/[:\r\n\0]/.test(v), 'Kaggle username cannot contain ":" or control characters.'),
+  key: z
+    .string()
+    .trim()
+    .min(1)
+    .max(512)
+    .refine((v) => !/[\r\n\0]/.test(v), 'Kaggle API key cannot contain control characters.'),
+});
+
 const putKaggleSettingsSchema = z.union([
   z.object({
     kaggleJson: z.string().min(2).max(16_384),
   }),
-  z.object({
-    username: z.string().trim().min(1).max(128),
-    key: z.string().trim().min(1).max(512),
-  }),
+  kaggleCredentialsSchema,
 ]);
 
 const syncKaggleSchema = z.object({
   datasetSlug: z.string().trim().min(3).max(200),
   name: z.string().trim().min(1).max(120).optional(),
-  seasonYear: z.coerce.number().int().min(2000).max(2100).optional(),
+  seasonYear: z.coerce.number().int().min(1990).max(2100).optional(),
   csvFileName: z.string().trim().min(1).max(255).optional(),
 });
 
 const syncUrlSchema = z.object({
   url: z.string().trim().min(8).max(2048),
   name: z.string().trim().min(1).max(120).optional(),
-  seasonYear: z.coerce.number().int().min(2000).max(2100).optional(),
+  seasonYear: z.coerce.number().int().min(1990).max(2100).optional(),
   csvFileName: z.string().trim().min(1).max(255).optional(),
 });
 
@@ -413,26 +425,26 @@ export function registerPackRoutes(
       } catch {
         return reply.code(400).send({ error: 'Invalid kaggle.json: must be valid JSON.' });
       }
-      const obj = rawObj as { username?: unknown; key?: unknown };
-      if (
-        typeof obj?.username !== 'string' ||
-        !obj.username.trim() ||
-        typeof obj?.key !== 'string' ||
-        !obj.key.trim()
-      ) {
+      const checked = kaggleCredentialsSchema.safeParse(rawObj);
+      if (!checked.success) {
         return reply.code(400).send({
-          error: 'kaggle.json must contain non-empty "username" and "key" string fields.',
+          error:
+            checked.error.issues[0]?.message ||
+            'kaggle.json must contain valid non-empty "username" and "key" string fields.',
         });
       }
-      username = obj.username.trim();
-      key = obj.key.trim();
+      username = checked.data.username;
+      key = checked.data.key;
     } else {
       username = parsed.data.username;
       key = parsed.data.key;
     }
 
-    upsertSetting(metaDb, KAGGLE_USER_SETTING_KEY, username);
-    upsertSetting(metaDb, KAGGLE_KEY_SETTING_KEY, key);
+    const saveCredsTx = metaDb.sqlite.transaction(() => {
+      upsertSetting(metaDb, KAGGLE_USER_SETTING_KEY, username);
+      upsertSetting(metaDb, KAGGLE_KEY_SETTING_KEY, key);
+    });
+    saveCredsTx();
 
     return {
       configured: true,
@@ -442,14 +454,17 @@ export function registerPackRoutes(
   });
 
   app.delete('/api/settings/kaggle', async () => {
-    metaDb.db
-      .delete(metaSchema.settings)
-      .where(eq(metaSchema.settings.key, KAGGLE_USER_SETTING_KEY))
-      .run();
-    metaDb.db
-      .delete(metaSchema.settings)
-      .where(eq(metaSchema.settings.key, KAGGLE_KEY_SETTING_KEY))
-      .run();
+    const deleteCredsTx = metaDb.sqlite.transaction(() => {
+      metaDb.db
+        .delete(metaSchema.settings)
+        .where(eq(metaSchema.settings.key, KAGGLE_USER_SETTING_KEY))
+        .run();
+      metaDb.db
+        .delete(metaSchema.settings)
+        .where(eq(metaSchema.settings.key, KAGGLE_KEY_SETTING_KEY))
+        .run();
+    });
+    deleteCredsTx();
 
     const creds = getKaggleCredentials(metaDb);
     return {
@@ -492,7 +507,11 @@ export function registerPackRoutes(
       });
     } catch (err) {
       if (err instanceof RemoteFetchError) {
-        return reply.code(err.statusCode).send({ error: err.message });
+        const msg =
+          err.statusCode === 401
+            ? `${err.message} Verify your Kaggle username & API key.`
+            : err.message;
+        return reply.code(err.statusCode).send({ error: msg });
       }
       throw err;
     }
@@ -532,23 +551,35 @@ export function registerPackRoutes(
       });
     }
 
+    const validation = validateFmPack(imported.pack);
+    if (!validation.valid || !validation.pack) {
+      return reply.code(400).send({
+        error: validation.errors.join('; ') || 'Parsed Kaggle pack failed schema validation.',
+        errors: validation.errors,
+        warnings: [...imported.warnings, ...validation.warnings],
+        sourceFileName,
+        availableCsvFiles,
+      });
+    }
+
+    const warnings = [...imported.warnings, ...validation.warnings];
     const stats = imported.stats ?? {
-      clubsParsed: imported.pack.clubs.length,
-      playersParsed: imported.pack.players.length,
+      clubsParsed: validation.pack.clubs.length,
+      playersParsed: validation.pack.players.length,
       rowsSkipped: 0,
     };
     const { packId, pack } = persistParsedPack(
       metaDb,
       config.dataDir,
-      imported.pack,
-      imported.warnings,
+      validation.pack,
+      warnings,
       stats,
     );
 
     return reply.code(201).send({
       packId,
       pack,
-      warnings: imported.warnings,
+      warnings,
       stats,
       sourceFileName,
       availableCsvFiles,
@@ -569,7 +600,11 @@ export function registerPackRoutes(
       });
     } catch (err) {
       if (err instanceof RemoteFetchError) {
-        return reply.code(err.statusCode).send({ error: err.message });
+        const msg =
+          err.statusCode === 401
+            ? `${err.message} Verify your Kaggle username & API key.`
+            : err.message;
+        return reply.code(err.statusCode).send({ error: msg });
       }
       throw err;
     }
@@ -662,23 +697,35 @@ export function registerPackRoutes(
       });
     }
 
+    const validation = validateFmPack(imported.pack);
+    if (!validation.valid || !validation.pack) {
+      return reply.code(400).send({
+        error: validation.errors.join('; ') || 'Parsed remote CSV pack failed schema validation.',
+        errors: validation.errors,
+        warnings: [...imported.warnings, ...validation.warnings],
+        sourceFileName,
+        availableCsvFiles,
+      });
+    }
+
+    const warnings = [...imported.warnings, ...validation.warnings];
     const stats = imported.stats ?? {
-      clubsParsed: imported.pack.clubs.length,
-      playersParsed: imported.pack.players.length,
+      clubsParsed: validation.pack.clubs.length,
+      playersParsed: validation.pack.players.length,
       rowsSkipped: 0,
     };
     const { packId, pack } = persistParsedPack(
       metaDb,
       config.dataDir,
-      imported.pack,
-      imported.warnings,
+      validation.pack,
+      warnings,
       stats,
     );
 
     return reply.code(201).send({
       packId,
       pack,
-      warnings: imported.warnings,
+      warnings,
       stats,
       sourceFileName,
       availableCsvFiles,
