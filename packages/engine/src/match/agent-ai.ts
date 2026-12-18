@@ -1038,9 +1038,11 @@ export function decideOnBallAction(
       ? weights.passDirect * dutyRisk * (carrier.instructions?.moreDirectPasses ? 1.25 : 1.0)
       : weights.passShort * playOutBonus;
 
+    const mateTeamY = side === 'home' ? mate.y : PITCH_WIDTH - mate.y;
     let flankBonus = 1.0;
-    if (tactic.instructions.focusPlay === 'LEFT' && mate.y < 24) flankBonus = 1.15;
-    else if (tactic.instructions.focusPlay === 'RIGHT' && mate.y > 44) flankBonus = 1.15;
+    if (tactic.instructions.focusPlay === 'LEFT' && mateTeamY < 24) flankBonus = 1.15;
+    else if (tactic.instructions.focusPlay === 'RIGHT' && mateTeamY > 44) flankBonus = 1.15;
+    else if (tactic.instructions.focusPlay === 'BOTH_FLANKS' && (mateTeamY < 24 || mateTeamY > 44)) flankBonus = 1.15;
     else if (tactic.instructions.focusPlay === 'MIDDLE' && Math.abs(mate.y - GOAL_Y_CENTER) < 16) flankBonus = 1.15;
 
     const score =

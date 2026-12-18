@@ -661,7 +661,24 @@ export class LiveMatchSession {
       }
     }
 
+    const currentBenchSet = new Set(currentTactic.benchIds);
+    const providedBenchSet = new Set<string>();
+    for (const id of nextTactic.benchIds) {
+      if (providedBenchSet.has(id)) {
+        return { ok: false, error: 'Tactic bench must not contain duplicate players' };
+      }
+      providedBenchSet.add(id);
+      if (!currentBenchSet.has(id) && !this.subbedInIds[side].has(id)) {
+        return {
+          ok: false,
+          error: `Player "${id}" is not on the matchday bench; cannot alter bench via updateTactic`,
+        };
+      }
+    }
+
     const cloned = cloneTactic(nextTactic);
+    // Preserve live matchday bench state so prior substitutions cannot be overwritten
+    cloned.benchIds = [...currentTactic.benchIds];
     if (side === 'home') {
       this.homeTactic = cloned;
     } else {

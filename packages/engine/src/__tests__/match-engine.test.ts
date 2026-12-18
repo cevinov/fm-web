@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   generateStarterWorld,
   createDefaultTactic,
+  createRng,
+  computeMatchReadiness,
   LiveMatchSession,
   calculateShotXg,
   computeOffsideLineX,
@@ -15,6 +17,8 @@ import {
   type Player,
   type Tactic,
 } from '../index.js';
+import { createAgentFromPlayer, decideOnBallAction } from '../match/agent-ai.js';
+import { createInitialBallState } from '../match/physics.js';
 
 function createFixturePair(seed = 55) {
   const world = generateStarterWorld(seed, 2025);
@@ -515,5 +519,265 @@ describe('LiveMatchSession (22-agent 2D engine)', () => {
     expect(avgGoals).toBeGreaterThanOrEqual(1.2);
     expect(avgGoals).toBeLessThanOrEqual(5.5);
     expect(elitePts).toBeGreaterThan(strugglingPts + 6);
+  });
+
+  it('rejects bench smuggling and preserves remaining bench state across updateTactic', () => {
+    const { home, away, homeSquad, awaySquad, homeTactic, awayTactic } = createFixturePair(55);
+
+    const session = new LiveMatchSession({
+      fixtureId: 'f-bench-guard',
+      seed: 123,
+      homeClub: home,
+      awayClub: away,
+      homeSquad,
+      awaySquad,
+      homeTactic,
+      awayTactic,
+    });
+
+    const reserve = homeSquad.find(
+      (p) =>
+        p.injuryDaysRemaining === 0 &&
+        p.suspendedMatches === 0 &&
+        !homeTactic.slots.some((s) => s.playerId === p.id) &&
+        !homeTactic.benchIds.includes(p.id),
+    );
+    expect(reserve).toBeDefined();
+
+    // Attempt to smuggle non-bench reserve onto bench via updateTactic
+    const smuggleBenchTactic: Tactic = {
+      ...homeTactic,
+      benchIds: [...homeTactic.benchIds.slice(0, 8), reserve!.id],
+    };
+    const smuggleRes = session.applyCommand({
+      type: 'updateTactic',
+      side: 'home',
+      tactic: smuggleBenchTactic,
+    });
+    expect(smuggleRes.ok).toBe(false);
+    expect(session.getSnapshot().homeTactic.benchIds).toEqual(homeTactic.benchIds);
+    expect(
+      session.applyCommand({
+        type: 'substitute',
+        side: 'home',
+        outPlayerId: homeTactic.slots[1].playerId,
+        inPlayerId: reserve!.id,
+      }).ok,
+    ).toBe(false);
+
+    // Reject duplicate bench IDs
+    const dupBenchTactic: Tactic = {
+      ...homeTactic,
+      benchIds: [homeTactic.benchIds[0], homeTactic.benchIds[0]],
+    };
+    expect(
+      session.applyCommand({
+        type: 'updateTactic',
+        side: 'home',
+        tactic: dupBenchTactic,
+      }).ok,
+    ).toBe(false);
+
+    // Perform a valid substitution, then send updateTactic carrying stale pre-sub benchIds ->
+    // command succeeds for mentality/instructions while preserving live remaining benchIds
+    const subInId = homeTactic.benchIds[0];
+    const subOutId = homeTactic.slots[1].playerId;
+    expect(
+      session.applyCommand({
+        type: 'substitute',
+        side: 'home',
+        outPlayerId: subOutId,
+        inPlayerId: subInId,
+      }).ok,
+    ).toBe(true);
+
+    const postSubSnap = session.getSnapshot();
+    expect(postSubSnap.homeTactic.benchIds).not.toContain(subInId);
+
+    const staleTacticUpdate: Tactic = {
+      ...postSubSnap.homeTactic,
+      mentality: 'ATTACKING',
+      benchIds: [...homeTactic.benchIds], // stale pre-sub bench list still contains subInId
+    };
+    expect(
+      session.applyCommand({
+        type: 'updateTactic',
+        side: 'home',
+        tactic: staleTacticUpdate,
+      }).ok,
+    ).toBe(true);
+
+    const afterUpdateSnap = session.getSnapshot();
+    expect(afterUpdateSnap.homeTactic.mentality).toBe('ATTACKING');
+    expect(afterUpdateSnap.homeTactic.benchIds).toEqual(postSubSnap.homeTactic.benchIds);
+    expect(afterUpdateSnap.homeTactic.benchIds).not.toContain(subInId);
+  });
+
+  it('applies focusPlay LEFT/RIGHT symmetrically in team-relative coordinates for both home and away', () => {
+    const { home, away, homeSquad, awaySquad, homeTactic, awayTactic } = createFixturePair(55);
+
+    const runFlankPreferenceTrial = (
+      side: 'home' | 'away',
+      focusPlay: 'LEFT' | 'RIGHT',
+    ): { leftWorldYCount: number; rightWorldYCount: number } => {
+      const club = side === 'home' ? home : away;
+      const squad = side === 'home' ? homeSquad : awaySquad;
+      const baseTactic = side === 'home' ? homeTactic : awayTactic;
+      const starters = baseTactic.slots.map((s) => squad.find((p) => p.id === s.playerId)!);
+      const tactic: Tactic = {
+        ...baseTactic,
+        instructions: { ...baseTactic.instructions, focusPlay },
+      };
+      const readinessCtx = computeMatchReadiness(
+        club,
+        starters,
+        tactic,
+        { isHome: side === 'home', isDerby: false, isBigMatch: false },
+        createRng(42),
+      );
+      const mods = {
+        mentalBoost: 0,
+        techBoost: 0,
+        physBoost: 0,
+        pressingBoost: 0,
+        disciplineModifier: 1,
+      };
+
+      // Use identical player template for both wing teammates so only coordinates & focusPlay differ
+      const baseTemplate = starters[6];
+      const carrierPlayer: Player = { ...baseTemplate, id: `${side}-carrier` };
+      const lowYPlayer: Player = { ...baseTemplate, id: `${side}-low-y` };
+      const highYPlayer: Player = { ...baseTemplate, id: `${side}-high-y` };
+
+      const carrier = createAgentFromPlayer(
+        carrierPlayer,
+        side,
+        6,
+        'MC',
+        'BOX_TO_BOX',
+        'SUPPORT',
+        0.5,
+        0.5,
+        readinessCtx.players[6],
+        mods,
+      );
+      carrier.x = 52.5;
+      carrier.y = 34;
+
+      const forwardX = side === 'home' ? 58 : 47;
+      const lowYMate = createAgentFromPlayer(
+        lowYPlayer,
+        side,
+        8,
+        'AML',
+        'WINGER',
+        'SUPPORT',
+        0.65,
+        0.2,
+        readinessCtx.players[6],
+        mods,
+      );
+      lowYMate.x = forwardX;
+      lowYMate.y = 14; // < 24: Home LEFT flank, Away RIGHT flank
+
+      const highYMate = createAgentFromPlayer(
+        highYPlayer,
+        side,
+        10,
+        'AMR',
+        'WINGER',
+        'SUPPORT',
+        0.65,
+        0.8,
+        readinessCtx.players[6],
+        mods,
+      );
+      highYMate.x = forwardX;
+      highYMate.y = 54; // > 44: Home RIGHT flank, Away LEFT flank
+
+      const ball = createInitialBallState();
+      ball.x = carrier.x;
+      ball.y = carrier.y;
+      ball.ownerPlayerId = carrier.playerId;
+      ball.ownerSide = side;
+
+      // Place an opponent presser ahead of the carrier and an opponent GK/CB deep so wingers stay onside
+      const oppSide = side === 'home' ? 'away' : 'home';
+      const oppPlayer: Player = { ...baseTemplate, id: `${oppSide}-presser` };
+      const presser = createAgentFromPlayer(
+        oppPlayer,
+        oppSide,
+        5,
+        'DM',
+        'DEFENSIVE_MIDFIELDER',
+        'DEFEND',
+        0.4,
+        0.5,
+        readinessCtx.players[6],
+        mods,
+      );
+      presser.x = side === 'home' ? 55.2 : 49.8;
+      presser.y = 34;
+
+      const oppCb = createAgentFromPlayer(
+        { ...baseTemplate, id: `${oppSide}-cb` },
+        oppSide,
+        2,
+        'DC',
+        'CENTRAL_DEFENDER',
+        'DEFEND',
+        0.2,
+        0.5,
+        readinessCtx.players[6],
+        mods,
+      );
+      oppCb.x = side === 'home' ? 82 : 23;
+      oppCb.y = 34;
+
+      const oppGk = createAgentFromPlayer(
+        { ...baseTemplate, id: `${oppSide}-gk` },
+        oppSide,
+        0,
+        'GK',
+        'SWEEPER_KEEPER',
+        'DEFEND',
+        0.05,
+        0.5,
+        readinessCtx.players[0],
+        mods,
+      );
+      oppGk.x = side === 'home' ? 100 : 5;
+      oppGk.y = 34;
+
+      let lowYCount = 0;
+      let highYCount = 0;
+      for (let seed = 1; seed <= 40; seed++) {
+        const decision = decideOnBallAction(
+          carrier,
+          [carrier, lowYMate, highYMate, presser, oppCb, oppGk],
+          ball,
+          tactic,
+          0,
+          createRng(seed),
+        );
+        if (decision.type === 'PASS') {
+          if (decision.targetAgent.playerId === lowYMate.playerId) lowYCount++;
+          else if (decision.targetAgent.playerId === highYMate.playerId) highYCount++;
+        }
+      }
+      return { leftWorldYCount: lowYCount, rightWorldYCount: highYCount };
+    };
+
+    // Home attacks +x: LEFT flank = y < 24 (lowY), RIGHT flank = y > 44 (highY)
+    const homeLeft = runFlankPreferenceTrial('home', 'LEFT');
+    const homeRight = runFlankPreferenceTrial('home', 'RIGHT');
+    expect(homeLeft.leftWorldYCount).toBeGreaterThan(homeLeft.rightWorldYCount);
+    expect(homeRight.rightWorldYCount).toBeGreaterThan(homeRight.leftWorldYCount);
+
+    // Away attacks -x: LEFT flank = y > 44 (highY), RIGHT flank = y < 24 (lowY)
+    const awayLeft = runFlankPreferenceTrial('away', 'LEFT');
+    const awayRight = runFlankPreferenceTrial('away', 'RIGHT');
+    expect(awayLeft.rightWorldYCount).toBeGreaterThan(awayLeft.leftWorldYCount);
+    expect(awayRight.leftWorldYCount).toBeGreaterThan(awayRight.rightWorldYCount);
   });
 });
