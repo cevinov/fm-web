@@ -219,7 +219,7 @@ function parseEaFcPositions(
   }
 
   const tokens = rawPositions
-    .split(/[,;/|]+/)
+    .split(/[,;/|\s]+/)
     .map((t) => t.trim().toUpperCase())
     .filter(Boolean);
 
@@ -390,6 +390,28 @@ function deriveClubShortName(clubName: string, used: Set<string>): string {
   return base;
 }
 
+function deriveAgeFromBirthdate(
+  rawDate: string | undefined,
+  seasonYear: number,
+): number | undefined {
+  if (!rawDate) return undefined;
+  const match = rawDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return undefined;
+  const birthYear = Number(match[1]);
+  const birthMonth = Number(match[2]);
+  const birthDay = Number(match[3]);
+  if (!Number.isFinite(birthYear) || !Number.isFinite(birthMonth) || !Number.isFinite(birthDay)) {
+    return undefined;
+  }
+  // Reference start-of-season date: August 1st of seasonYear
+  let age = seasonYear - birthYear;
+  if (birthMonth > 8 || (birthMonth === 8 && birthDay > 1)) {
+    age -= 1;
+  }
+  if (age < 15 || age > 50) return undefined;
+  return age;
+}
+
 function parseContractExpiry(raw: string | undefined, seasonYear: number): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
@@ -439,16 +461,23 @@ export function parseEaFcCsvToPack(
 
   const headers = rows[0].map((h) => h.trim().toLowerCase());
   const headerSet = new Set(headers);
-  const hasNameCol = ['long_name', 'short_name', 'name', 'full_name', 'player_name'].some((c) =>
-    headerSet.has(c),
-  );
+  const hasNameCol = [
+    'long_name',
+    'short_name',
+    'name',
+    'full_name',
+    'player_name',
+    'common_name',
+    'first_name',
+    'last_name',
+  ].some((c) => headerSet.has(c));
   const hasClubCol = ['club_name', 'club', 'team_name', 'team'].some((c) => headerSet.has(c));
 
   if (!hasNameCol || !hasClubCol) {
     return {
       pack: null,
       errors: [
-        'CSV header is missing required player name (long_name/short_name) or club (club_name) columns.',
+        'CSV header is missing required player name (long_name/short_name/first_name+last_name) or club (club_name/club) columns.',
       ],
       warnings,
       stats: { clubsParsed: 0, playersParsed: 0, rowsSkipped: 0 },
@@ -461,6 +490,7 @@ export function parseEaFcCsvToPack(
     { name: string; leagueSlotKey: string; overalls: number[] }
   >();
   let rowsSkipped = 0;
+  let womenRowsSkipped = 0;
 
   for (let i = 1; i < rows.length; i++) {
     const rowNum = i + 1;
@@ -474,15 +504,31 @@ export function parseEaFcCsvToPack(
       rowMap.set(headers[col], rawRow[col] ?? '');
     }
 
-    const fullName = getFirstHeaderValue(rowMap, [
-      'long_name',
-      'name',
-      'full_name',
-      'player_name',
-      'short_name',
-    ])?.value;
+    const genderRaw = getFirstHeaderValue(rowMap, ['gender', 'sex', 'division'])?.value;
+    if (genderRaw && /\b(women|woman|female)\b|women's/i.test(genderRaw)) {
+      womenRowsSkipped++;
+      rowsSkipped++;
+      continue;
+    }
 
-    const shortNameRaw = getFirstHeaderValue(rowMap, ['short_name', 'known_as'])?.value;
+    const firstNameVal = getFirstHeaderValue(rowMap, ['first_name'])?.value;
+    const lastNameVal = getFirstHeaderValue(rowMap, ['last_name'])?.value;
+    const combinedName = [firstNameVal, lastNameVal].filter(Boolean).join(' ').trim();
+    const commonNameVal = getFirstHeaderValue(rowMap, ['common_name'])?.value;
+
+    const fullName =
+      getFirstHeaderValue(rowMap, [
+        'long_name',
+        'name',
+        'full_name',
+        'player_name',
+        'short_name',
+      ])?.value ||
+      combinedName ||
+      commonNameVal ||
+      undefined;
+
+    const shortNameRaw = getFirstHeaderValue(rowMap, ['short_name', 'common_name', 'known_as'])?.value;
 
     if (!fullName) {
       warnings.push(`Row ${rowNum}: missing player name — row skipped.`);
@@ -523,16 +569,29 @@ export function parseEaFcCsvToPack(
       'potential',
       warnings,
     );
-    const age = parseOptionalNumber(rowMap, ['age'], rowNum, fullName, 'age', warnings);
+    const dateOfBirth = getFirstHeaderValue(rowMap, [
+      'dob',
+      'birthdate',
+      'birth_date',
+      'date_of_birth',
+    ])?.value;
+    const explicitAge = parseOptionalNumber(rowMap, ['age'], rowNum, fullName, 'age', warnings);
+    const age = explicitAge ?? deriveAgeFromBirthdate(dateOfBirth, seasonYear);
 
-    const posHit = getFirstHeaderValue(rowMap, [
+    const posPrimaryHit = getFirstHeaderValue(rowMap, [
       'player_positions',
       'positions',
       'best_position',
       'position',
     ])?.value;
+    const otherPositionsHit = getFirstHeaderValue(rowMap, [
+      'other_positions',
+      'alt_positions',
+      'secondary_positions',
+    ])?.value;
+    const posCombined = [posPrimaryHit, otherPositionsHit].filter(Boolean).join(' ');
     const { primary: primaryPosition, secondary: secondaryPositions } = parseEaFcPositions(
-      posHit,
+      posCombined || undefined,
       rowNum,
       fullName,
       warnings,
@@ -597,7 +656,6 @@ export function parseEaFcCsvToPack(
       ])?.value,
       seasonYear,
     );
-    const dateOfBirth = getFirstHeaderValue(rowMap, ['dob', 'birth_date', 'date_of_birth'])?.value;
 
     const isGk = primaryPosition === 'GK';
     const cardPace = isGk ? undefined : mapFirstAttr(rowMap, ['pace', 'pac'], rowNum, fullName, warnings);
@@ -648,7 +706,7 @@ export function parseEaFcCsvToPack(
     const curve = mapFirstAttr(rowMap, ['skill_curve', 'curve'], rowNum, fullName, warnings);
     const fkAccuracy = mapFirstAttr(
       rowMap,
-      ['skill_fk_accuracy', 'fk_accuracy'],
+      ['skill_fk_accuracy', 'fk_accuracy', 'free_kick_accuracy'],
       rowNum,
       fullName,
       warnings,
@@ -721,7 +779,7 @@ export function parseEaFcCsvToPack(
     const marking =
       mapFirstAttr(
         rowMap,
-        ['defending_marking_awareness', 'marking', 'marking_awareness'],
+        ['defending_marking_awareness', 'marking', 'marking_awareness', 'awareness', 'defensive_awareness'],
         rowNum,
         fullName,
         warnings,
@@ -895,6 +953,12 @@ export function parseEaFcCsvToPack(
     };
     entry.overalls.push(overall ?? Math.round(((synthesized.hidden.ca - 45) / 155) * 59 + 40));
     clubMeta.set(clubKey, entry);
+  }
+
+  if (womenRowsSkipped > 0) {
+    warnings.push(
+      `Skipped ${womenRowsSkipped} women's football row(s) to keep men's 1st & 2nd division squads cleanly separated.`,
+    );
   }
 
   if (players.length === 0) {
