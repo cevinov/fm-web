@@ -188,3 +188,34 @@ export {
   isDeadlineDayForNation,
   isBosmanEligible,
 } from './transfers/windows.js';
+
+export {
+  calculatePlayerValuation,
+  computeFairWeeklyWageUsd,
+  evaluatePlayerInterest,
+} from './transfers/valuation.js';
+export type {
+  PlayerValuation,
+  PlayerInterestEvaluation,
+} from './transfers/valuation.js';
+
+export {
+  computeLoanDurationMonths,
+  computeReservedTransferBudgetUsd,
+  createTransferOffer,
+  respondToTransferOffer,
+  startContractNegotiation,
+  submitContractOffer,
+  withdrawContractNegotiation,
+} from './transfers/negotiations.js';
+export type {
+  CreateTransferOfferInput,
+  CreateTransferOfferResult,
+  TransferOfferAction,
+  TransferOfferResponseInput,
+  TransferOfferResponseResult,
+  StartContractNegotiationInput,
+  StartContractNegotiationResult,
+  SubmitContractOfferResult,
+  WithdrawContractNegotiationResult,
+} from './transfers/negotiations.js';
