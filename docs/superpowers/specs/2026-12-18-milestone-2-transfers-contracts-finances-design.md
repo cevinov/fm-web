@@ -1,7 +1,7 @@
 # FM-Web — Milestone 2: Transfers, Contracts & Club Finances Design Specification
 
 **Date:** 2026-12-18  
-**Status:** Ready for User Approval (Builder Check Completed)  
+**Status:** Approved (Ready for Implementation Plan)  
 **Parent Spec:** `docs/superpowers/specs/2026-12-18-fm-web-design.md` (Section 5.1, Section 6, Section 10 Milestone 2)  
 **Currency / Language / Port:** USD (`$`), English (`EN`) only, single-port Fastify server (default `7779`)
 
@@ -27,6 +27,7 @@ Because FM-Web is played single-player across multiple devices (laptop, tablet, 
 - **Realistic AI Transfer Market:** AI clubs across all 10 playable divisions + outer-world clubs identify positional needs, bid/loan/sign free agents during windows, and respect budgets and minimum squad depth.
 - **Club Finances, Budget Slider & Unified FFP:** Live Transfer ↔ Wage budget slider, monthly/season P&L ledger (gate receipts, TV/broadcast, sponsorship, player/staff wages, transfer fees, installments, loan fees), and a unified FFP sustainability status (`COMPLIANT` / `AT_RISK` / `EMBARGO`).
 - **Manager Performance Scoring & Board Sacking Risk (User Addition):** AI scoring of manager performance (`0–100` score + letter grade `A+`–`F` and `boardConfidence`) updated after every match and monthly finance check; repeated losing streaks apply escalating penalties, trigger board warnings/ultimatums, and raise the probability of being sacked (with an immediate option to take over another club in the same career save or restore a checkpoint).
+- **Transfer Shortlist, Contract Expiry Warnings & Loan Recall (Approved Additions):** Starred **Shortlist** with Inbox swoop alerts (transfer-listed, Bosman-eligible, or rival AI bids), 6-month **Squad Contract Expiry** alerts so key players are never lost for free by surprise, and `Loaned In` / `Loaned Out` badges with **Recall from Loan** during open transfer windows.
 - **Seamless Save Compatibility:** Existing Milestone 1 `.db` saves auto-migrate cleanly on open with zero data loss.
 
 ### Non-Goals (Deferred to Milestones 3–5)
@@ -241,9 +242,10 @@ All existing Milestone 1 tables remain untouched. `SAVE_DDL` adds idempotent `CR
 - **`installment_schedules`**: `id`, `from_club_id`, `to_club_id`, `player_id`, `monthly_amount_usd`, `remaining_months`, `next_due_date`.
 - **`transfer_clauses`** `[Builder-Check Call]`: `id`, `from_club_id`, `to_club_id`, `player_id`, `clause_type` (`'AFTER_APPEARANCES' | 'AFTER_GOALS'`), `threshold`, `current_progress`, `payout_usd`, `status` (`'ACTIVE' | 'PAID' | 'EXPIRED'`).
 - **`transfer_history`**: `id`, `season_year`, `date`, `player_id`, `player_name`, `from_club_id`, `from_club_name`, `to_club_id`, `to_club_name`, `transfer_type`, `fee_usd`.
+- **`shortlist`**: `club_id`, `player_id`, `added_date` (composite primary key `(club_id, player_id)`).
 - **`finance_ledger`**: `id`, `club_id`, `season_year`, `month` (`YYYY-MM`), `date`, `category` (`'MATCHDAY' | 'TV_BROADCAST' | 'SPONSORSHIP' | 'PRIZE_MONEY' | 'PLAYER_WAGES' | 'STAFF_WAGES' | 'FACILITIES' | 'TRANSFER_IN' | 'TRANSFER_OUT' | 'INSTALLMENTS' | 'LOAN_FEES' | 'SIGNING_BONUSES' | 'CONTRACT_BONUSES' | 'TRANSFER_CLAUSES'`), `amount_usd` (positive income / negative expense), `description`.
 
-`WorldSnapshot` adds optional fields (`transferOffers?`, `contractNegotiations?`, `activeLoans?`, `pendingTransfers?`, `installmentSchedules?`, `transferClauses?`, `transferHistory?`, `financeLedger?`) so every Milestone 1 test and save remains 100% valid with empty defaults.
+`WorldSnapshot` adds optional fields (`transferOffers?`, `contractNegotiations?`, `activeLoans?`, `pendingTransfers?`, `installmentSchedules?`, `transferClauses?`, `transferHistory?`, `shortlist?`, `financeLedger?`, `managerState?`, `boardExpectations?`) so every Milestone 1 test and save remains 100% valid with empty defaults.
 
 ### 5.10 API & Frontend UX
 
@@ -254,6 +256,8 @@ All existing Milestone 1 tables remain untouched. `SAVE_DDL` adds idempotent `CR
 - `POST /api/saves/:saveId/transfers/offers/:offerId/respond` — user submits counter-offer, accepts AI counter/bid, rejects incoming bid, or withdraws.
 - `PUT /api/saves/:saveId/transfers/players/:playerId/status` — set `transferStatus`, `askingPriceUsd`, and optionally `offerToClubs: true`.
 - `POST /api/saves/:saveId/transfers/loans/:loanId/exercise-buy` — trigger optional buy clause on an active loan.
+- `POST /api/saves/:saveId/transfers/loans/:loanId/recall` — recall a loaned-out user player during an open transfer window (when `recallable: true`).
+- `POST /api/saves/:saveId/transfers/shortlist/:playerId` / `DELETE /api/saves/:saveId/transfers/shortlist/:playerId` — add/remove a player on the user's Transfer Shortlist (triggers Inbox swoop alerts when a shortlisted player is transfer-listed, enters final 6 months, or receives an AI bid).
 - `POST /api/saves/:saveId/contracts/start` — open Agent Contract Room (from accepted offer, Free Agent, Bosman, or own-squad renewal) → returns agent's opening demand & patience.
 - `POST /api/saves/:saveId/contracts/:negotiationId/offer` — submit live contract offer → returns agent's immediate counter, walk-away, or signed completion.
 - `POST /api/saves/:saveId/contracts/:negotiationId/withdraw` — walk away from contract talks.
@@ -263,7 +267,8 @@ All existing Milestone 1 tables remain untouched. `SAVE_DDL` adds idempotent `CR
 
 **Frontend Pages & Integration (`apps/web`):**
 - **Sidebar & Top Bar:** Enable **Transfers** (with live badge count for incoming AI offers / active contract talks) and **Finances** navigation items; display a compact live **Manager Grade / Board Confidence** indicator in the top header (turns amber/red during losing streaks or an active Board Ultimatum).
-- **`TransfersPage.tsx`:** 4 clean tabs (`Player Search` | `Active Deals & Loans` | `Squad Status` | `Transfer History`), plus Transfer Window status bar and **Deadline Day** alert strip.
+- **`TransfersPage.tsx`:** 5 clean tabs (`Player Search` | `Shortlist` | `Active Deals & Loans` | `Squad Status` | `Transfer History`), plus Transfer Window status bar, **Deadline Day** alert strip, `Expiring Soon` highlights, and **Recall from Loan** / **Exercise Buy Option** buttons.
+- **`SquadPage.tsx`:** Display clear `LOAN IN` / `LOAN OUT` badges and `Expiring ≤ 6m` indicator badges alongside players.
 - **`TransferNegotiationModal.tsx` & `ContractNegotiationModal.tsx`:** High-density FM negotiation rooms with live club/agent patience meter, round-by-round transcript, structured fee/clause/wage sliders & inputs, immediate FFP/budget warnings, and direct "Proceed to Contract Talks" handoff on accepted bids.
 - **`PlayerProfilePage.tsx`:** Add direct action buttons — *Make Transfer/Loan Offer* (other clubs), *Approach to Sign* (Free Agents & Bosman ≤ 6m), and *Offer New Contract* / *Transfer Status* (own players).
 - **`FinancesPage.tsx`:** Top KPI cards (Balance, Transfer Budget, Wage Spend vs Budget, FFP Status), **Board & Manager Performance** panel (score, grade, expectation vs current position, losing-streak / ultimatum status), interactive **Transfer ↔ Wage Budget Slider**, monthly/season Income vs Expense table, and active installment obligations list.
