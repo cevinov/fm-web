@@ -1020,4 +1020,121 @@ describe('Task 3: Active Loans, Loan Recall & July 1 Season Rollover', () => {
       ),
     ).toBe(false);
   });
+
+  it('advances outside-window spring loan endDate to next season June 30 so July 1 settlement has valid startDate < endDate and pays monthly loan fees', () => {
+    const world = makeWorld(112, 2025);
+    world.seasonYear = 2025;
+    world.currentDate = '2026-03-15'; // Spring: after winter window closed, next window is 2026-07-01
+
+    const engClubs = world.clubs.filter((c) => c.nationId === 'nation-eng' && !c.isOuterWorld);
+    const parent = engClubs[0];
+    const borrower = engClubs[1];
+    borrower.transferBudgetUsd = 30_000_000;
+    borrower.balanceUsd = 50_000_000;
+
+    const loanee = world.players.find((p) => p.clubId === parent.id && p.primaryPosition !== 'GK')!;
+    loanee.contractExpiry = '2029-06-30';
+
+    const queued = executeLoanActivation(world, {
+      playerId: loanee.id,
+      borrowingClubId: borrower.id,
+      wageSplitPct: 100,
+      monthlyFeeUsd: 250_000,
+    });
+
+    expect(queued.pendingTransfer).toBeDefined();
+    expect(queued.pendingTransfer!.effectiveDate).toBe('2026-07-01');
+    expect(queued.pendingTransfer!.loanTerms!.endDate).toBe('2027-06-30');
+    expect(queued.loan.startDate).toBe('2026-07-01');
+    expect(queued.loan.endDate).toBe('2027-06-30');
+
+    // Settle on July 1 rollover and process August 1 monthly finances -> loan must stay ACTIVE and charge monthly loan fee
+    world.seasonYear = 2026;
+    world.currentDate = '2026-07-01';
+    settleSeasonRolloverTransfersAndLoans(world, 2026, createRng(512));
+
+    const activeLoan = world.activeLoans!.find((l) => l.playerId === loanee.id && l.status === 'ACTIVE');
+    expect(activeLoan).toBeDefined();
+    expect(activeLoan!.startDate).toBe('2026-07-01');
+    expect(activeLoan!.endDate).toBe('2027-06-30');
+    expect(activeLoan!.startDate < activeLoan!.endDate).toBe(true);
+
+    const monthly = processMonthlyFinances(world, '2026-08-01');
+    expect(
+      monthly.ledgerEntries.some(
+        (e) =>
+          e.category === 'LOAN_FEES' &&
+          e.clubId === borrower.id &&
+          e.amountUsd === -250_000,
+      ),
+    ).toBe(true);
+    expect(
+      monthly.ledgerEntries.some(
+        (e) =>
+          e.category === 'LOAN_FEES' &&
+          e.clubId === parent.id &&
+          e.amountUsd === 250_000,
+      ),
+    ).toBe(true);
+  });
+
+  it('computes sell-on resale payout on total guaranteed fee (upfront + installments) when both upfront and installments are present', () => {
+    const world = makeWorld(113, 2025);
+    world.currentDate = '2025-07-15';
+
+    const engClubs = world.clubs.filter((c) => c.nationId === 'nation-eng' && !c.isOuterWorld);
+    const originalSeller = engClubs[0];
+    const intermediary = engClubs[1];
+    const finalBuyer = engClubs[2];
+
+    intermediary.balanceUsd = 80_000_000;
+    intermediary.transferBudgetUsd = 50_000_000;
+    finalBuyer.balanceUsd = 100_000_000;
+    finalBuyer.transferBudgetUsd = 60_000_000;
+
+    const player = world.players.find(
+      (p) => p.clubId === originalSeller.id && p.primaryPosition !== 'GK',
+    )!;
+
+    // Initial sale with 20% sell-on clause
+    executeTransfer(world, {
+      playerId: player.id,
+      toClubId: intermediary.id,
+      transferType: 'PERMANENT',
+      upfrontFeeUsd: 10_000_000,
+      sellOnPct: 20,
+    });
+
+    const origSellerBalBeforeResale = originalSeller.balanceUsd;
+    const origSellerBudgetBeforeResale = originalSeller.transferBudgetUsd;
+
+    // Resell for $10M upfront + $20M installments = $30M total -> 20% sell-on = $6M (NOT $2M!)
+    const resale = executeTransfer(world, {
+      playerId: player.id,
+      toClubId: finalBuyer.id,
+      transferType: 'PERMANENT',
+      upfrontFeeUsd: 10_000_000,
+      installments: { amountUsd: 20_000_000, months: 24 },
+      sellOnPct: 0,
+    });
+
+    expect(originalSeller.balanceUsd).toBe(origSellerBalBeforeResale + 6_000_000);
+    expect(originalSeller.transferBudgetUsd).toBe(origSellerBudgetBeforeResale + 4_800_000);
+    expect(
+      resale.ledgerEntries.some(
+        (e) =>
+          e.category === 'TRANSFER_CLAUSES' &&
+          e.clubId === originalSeller.id &&
+          e.amountUsd === 6_000_000,
+      ),
+    ).toBe(true);
+    expect(
+      resale.ledgerEntries.some(
+        (e) =>
+          e.category === 'TRANSFER_CLAUSES' &&
+          e.clubId === intermediary.id &&
+          e.amountUsd === -6_000_000,
+      ),
+    ).toBe(true);
+  });
 });

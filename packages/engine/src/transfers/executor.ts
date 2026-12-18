@@ -123,6 +123,13 @@ function addIsoDays(isoDate: string, days: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function getSeasonEndDateForDate(isoDate: string): string {
+  const year = Number.parseInt(isoDate.slice(0, 4), 10);
+  const mmdd = isoDate.slice(5);
+  const endYear = mmdd >= '07-01' ? year + 1 : year;
+  return `${endYear}-06-30`;
+}
+
 function assignUniqueShirtNumber(
   world: WorldSnapshot,
   clubId: string,
@@ -467,7 +474,7 @@ export function executeTransfer(
   // 1. Check & pay active sell-on clause BEFORE overwriting player.sellOnClubId / sellOnPct
   const prevSellOnClubId = player.sellOnClubId;
   const prevSellOnPct = clamp(player.sellOnPct ?? 0, 0, 50);
-  const sellOnCashBase = upfront > 0 ? upfront : installmentAmt;
+  const sellOnCashBase = totalFeeUsd;
   if (
     prevSellOnClubId &&
     prevSellOnPct > 0 &&
@@ -747,8 +754,8 @@ export function executeLoanActivation(
   input: ActivateLoanInput,
 ): ActivateLoanResult {
   const startDate = input.startDate ?? world.currentDate;
-  const endDate = input.endDate ?? `${world.seasonYear + 1}-06-30`;
   const seasonYear = input.seasonYearOverride ?? world.seasonYear;
+  const rawEndDate = input.endDate ?? `${seasonYear + 1}-06-30`;
 
   const player = world.players.find((p) => p.id === input.playerId);
   const borrowingClub = world.clubs.find((c) => c.id === input.borrowingClubId);
@@ -785,6 +792,8 @@ export function executeLoanActivation(
       world.pendingTransfers = [];
     }
     const effectiveDate = getNextWindowOpenDate(borrowerNationCode, startDate, seasonYear);
+    const effectiveEndDate =
+      rawEndDate <= effectiveDate ? getSeasonEndDateForDate(effectiveDate) : rawEndDate;
     const pendingTransfer: PendingTransfer = {
       id: `pt-loan-${startDate}-${borrowingClub.id}-${player.id}-${nextSeqSuffix(world.pendingTransfers)}`,
       playerId: player.id,
@@ -799,7 +808,7 @@ export function executeLoanActivation(
       sellOnPct: 0,
       contractTerms: null,
       loanTerms: {
-        endDate,
+        endDate: effectiveEndDate,
         wageSplitPct,
         monthlyFeeUsd,
         optionalBuyFeeUsd,
@@ -822,7 +831,7 @@ export function executeLoanActivation(
       parentClubId,
       borrowingClubId: borrowingClub.id,
       startDate: effectiveDate,
-      endDate,
+      endDate: effectiveEndDate,
       wageSplitPct,
       monthlyFeeUsd,
       optionalBuyFeeUsd,
@@ -842,7 +851,7 @@ export function executeLoanActivation(
       toClubId: borrowingClub.id,
       toClubName: borrowingClub.name,
       transferType: 'LOAN',
-      feeUsd: monthlyFeeUsd * computeLoanDurationMonths(effectiveDate, endDate),
+      feeUsd: monthlyFeeUsd * computeLoanDurationMonths(effectiveDate, effectiveEndDate),
     };
 
     return {
@@ -854,6 +863,8 @@ export function executeLoanActivation(
   }
 
   // Immediate loan activation
+  const endDate =
+    rawEndDate <= startDate ? getSeasonEndDateForDate(startDate) : rawEndDate;
   const loanMonths = computeLoanDurationMonths(startDate, endDate);
   const totalSeasonLoanFeeUsd = monthlyFeeUsd * loanMonths;
   if (totalSeasonLoanFeeUsd > 0) {
