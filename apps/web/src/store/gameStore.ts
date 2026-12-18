@@ -118,6 +118,7 @@ export interface GameStoreState {
   saveTactic: (tactic: Tactic) => Promise<Tactic | null>;
 
   continueGame: () => Promise<void>;
+  completeMatchAndReturnToInbox: () => Promise<void>;
   createQuickCheckpoint: () => Promise<void>;
   restoreCheckpointAndRefresh: (saveId: string, cpId: string) => Promise<void>;
 
@@ -729,6 +730,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         statusBanner: { kind: 'error', text: msg },
       });
     }
+  },
+
+  completeMatchAndReturnToInbox: async () => {
+    const saveId = get().activeSaveId;
+    set({
+      activeTab: 'inbox',
+      selectedPlayerId: null,
+      selectedPlayerProfile: null,
+      selectedPlayerClub: null,
+    });
+    if (!saveId) return;
+    await Promise.all([
+      get().refreshDashboard(saveId),
+      get().loadInbox(),
+      get().loadSquad(),
+      get().loadCompetitions(),
+    ]);
   },
 
   createQuickCheckpoint: async () => {

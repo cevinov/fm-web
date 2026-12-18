@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import { Tv } from 'lucide-react';
 import { StatusBanner } from './components/common/StatusBanner.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { CompetitionsPage } from './pages/CompetitionsPage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { LoginPage } from './pages/LoginPage.js';
+import { MatchDayPage } from './pages/MatchDayPage.js';
 import { PlayerProfilePage } from './pages/PlayerProfilePage.js';
 import { SaveManagerPage } from './pages/SaveManagerPage.js';
 import { SquadPage } from './pages/SquadPage.js';
@@ -135,27 +135,7 @@ export function App() {
 
       {activeTab === 'tactics' ? <TacticsPage /> : null}
 
-      {activeTab === 'match' ? (
-        <section className="fm-panel rounded-lg p-6 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
-            <Tv className="h-4 w-4 text-amber-400" />
-            <span>Matchday Broadcast Center</span>
-          </div>
-          {dashboard?.nextFixture ? (
-            <p className="text-xs text-slate-200">
-              Fixture <span className="fm-tabular font-semibold">{dashboard.nextFixture.id}</span>:{' '}
-              <strong>{dashboard.nextFixture.homeClubName}</strong> vs{' '}
-              <strong>{dashboard.nextFixture.awayClubName}</strong> ({dashboard.nextFixture.date})
-            </p>
-          ) : (
-            <p className="text-xs text-slate-400">No active matchday fixture scheduled today.</p>
-          )}
-          <p className="text-xs text-slate-400">
-            Live 2D PixiJS pitch broadcast, highlight replay scrubbing, touchline shouts, and tactical substitutions will connect to{' '}
-            <code className="fm-tabular text-slate-300">/ws/match/:saveId/:fixtureId</code> in Task 12.
-          </p>
-        </section>
-      ) : null}
+      {activeTab === 'match' ? <MatchDayPage /> : null}
     </AppShell>
   );
 }
