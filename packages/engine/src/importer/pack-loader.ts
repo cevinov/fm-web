@@ -24,7 +24,11 @@ import {
   generatePersonName,
   generateStarterWorld,
 } from '../world/generator.js';
-import { TOP_FIVE_PYRAMIDS } from '../world/pyramids.js';
+import { TOP_FIVE_PYRAMIDS, type ClubSeedTemplate } from '../world/pyramids.js';
+import {
+  resolveClubAliasSlotKey,
+  resolveFallbackClubVisuals,
+} from './club-aliases.js';
 import {
   buildPlayerRecord,
   sanitizePositionCode,
@@ -624,7 +628,17 @@ export function applyPackToWorld(
     applyClubFields(target, ov, usedShortNames);
   }
 
-  // 2. Match pack.clubs by explicit slotKey, existing name, or reputation ranking within leagueSlotKey
+  const starterTemplatesBySlotKey = new Map<string, ClubSeedTemplate>();
+  for (const nation of TOP_FIVE_PYRAMIDS) {
+    for (const league of nation.leagues) {
+      for (const tpl of league.clubs) {
+        starterTemplatesBySlotKey.set(tpl.slotKey, tpl);
+      }
+    }
+  }
+
+  // 2. Match pack.clubs by explicit slotKey, existing name, canonical alias within same league,
+  //    or remaining slots in leagueSlotKey (preserving cross-tier promoted/relegated identities)
   const unmatchedByLeague = new Map<string, FmPackClub[]>();
   for (const pc of pack.clubs) {
     if (pc.slotKey && clubBySlotKey.has(pc.slotKey)) {
@@ -654,6 +668,16 @@ export function applyPackToWorld(
       continue;
     }
 
+    const aliasSlotKey = resolveClubAliasSlotKey(pc.name, pc.leagueSlotKey);
+    if (aliasSlotKey && aliasSlotKey.startsWith(`${pc.leagueSlotKey}-`)) {
+      const canonicalSlot = clubBySlotKey.get(aliasSlotKey);
+      if (canonicalSlot && canonicalSlot.leagueId === league.id && !assignedClubIds.has(canonicalSlot.id)) {
+        applyClubFields(canonicalSlot, pc, usedShortNames);
+        assignedClubIds.add(canonicalSlot.id);
+        continue;
+      }
+    }
+
     const bucket = unmatchedByLeague.get(pc.leagueSlotKey) ?? [];
     bucket.push(pc);
     unmatchedByLeague.set(pc.leagueSlotKey, bucket);
@@ -677,7 +701,27 @@ export function applyPackToWorld(
         );
         return;
       }
-      applyClubFields(slot, pc, usedShortNames);
+      const effectivePatch: FmPackClub = { ...pc };
+      const crossTierAliasKey = resolveClubAliasSlotKey(pc.name, pc.leagueSlotKey);
+      const crossTierTemplate = crossTierAliasKey
+        ? starterTemplatesBySlotKey.get(crossTierAliasKey)
+        : undefined;
+      if (crossTierTemplate) {
+        effectivePatch.primaryColor ??= crossTierTemplate.primaryColor;
+        effectivePatch.secondaryColor ??= crossTierTemplate.secondaryColor;
+        effectivePatch.stadiumName ??= crossTierTemplate.stadiumName;
+        effectivePatch.stadiumCapacity ??= crossTierTemplate.stadiumCapacity;
+      } else {
+        const fallbackVisuals = resolveFallbackClubVisuals(pc.name);
+        if (fallbackVisuals) {
+          effectivePatch.primaryColor ??= fallbackVisuals.primaryColor;
+          effectivePatch.secondaryColor ??= fallbackVisuals.secondaryColor;
+          effectivePatch.stadiumName ??= fallbackVisuals.stadiumName;
+        } else if (!effectivePatch.stadiumName && pc.name.trim()) {
+          effectivePatch.stadiumName = `${pc.name.trim()} Stadium`;
+        }
+      }
+      applyClubFields(slot, effectivePatch, usedShortNames);
       assignedClubIds.add(slot.id);
     });
   }

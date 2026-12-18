@@ -422,4 +422,86 @@ describe('Real-world EA FC CSV & fm-pack-v1 importer', () => {
     expect(res.pack!.players.some((p) => p.name.includes('Kerr'))).toBe(false);
     expect(res.warnings.some((w) => /women|female/i.test(w))).toBe(true);
   });
+
+  it('matches imported real clubs to their canonical kit colors and stadiums regardless of rating rank or promotion/relegation', () => {
+    const pack: FmPackV1 = {
+      schemaVersion: 'fm-pack-v1',
+      name: 'FC 27 Identity Test',
+      seasonYear: 2027,
+      source: 'eafc-csv',
+      clubs: [
+        // Deliberately ranked differently from starter slot order (Arsenal > Man City > Liverpool > Man Utd > Chelsea)
+        { leagueSlotKey: 'eng-t1', name: 'Arsenal', shortName: 'ARS', reputation: 8608 },
+        { leagueSlotKey: 'eng-t1', name: 'Manchester City', shortName: 'MCI', reputation: 8525 },
+        { leagueSlotKey: 'eng-t1', name: 'Liverpool', shortName: 'LIV', reputation: 8405 },
+        { leagueSlotKey: 'eng-t1', name: 'Man Utd', shortName: 'MNU', reputation: 8255 },
+        { leagueSlotKey: 'eng-t1', name: 'Chelsea', shortName: 'CHE', reputation: 8218 },
+        { leagueSlotKey: 'eng-t1', name: 'Aston Villa', shortName: 'AVL', reputation: 8060 },
+        { leagueSlotKey: 'eng-t1', name: 'Newcastle Utd', shortName: 'NEW', reputation: 8000 },
+        // Promoted from eng-t2 into eng-t1
+        { leagueSlotKey: 'eng-t1', name: 'Sunderland', shortName: 'SUN', reputation: 7200 },
+        // Relegated from eng-t1 into eng-t2
+        { leagueSlotKey: 'eng-t2', name: 'West Ham', shortName: 'WHU', reputation: 7400 },
+        // Brand-new club not in starter templates
+        { leagueSlotKey: 'eng-t2', name: 'Custom Promoted FC', shortName: 'CPF', reputation: 6200 },
+        // Unlicensed EA FC Serie A names
+        { leagueSlotKey: 'ita-t1', name: 'Milano FC', shortName: 'ACM', reputation: 8500 },
+        { leagueSlotKey: 'ita-t1', name: 'Lombardia FC', shortName: 'INT', reputation: 8400 },
+      ],
+      players: [],
+    };
+
+    const { world } = applyPackToWorld(pack, 2027);
+    const byName = (name: string) => world.clubs.find((c) => c.name === name)!;
+
+    expect(byName('Chelsea').slotKey).toBe('eng-t1-01');
+    expect(byName('Chelsea').primaryColor).toBe('#034694');
+    expect(byName('Chelsea').stadiumName).toBe('Bridge Arena');
+
+    expect(byName('Arsenal').slotKey).toBe('eng-t1-02');
+    expect(byName('Arsenal').primaryColor).toBe('#EF0107');
+    expect(byName('Arsenal').stadiumName).toBe('Holloway Ground');
+
+    expect(byName('Manchester City').slotKey).toBe('eng-t1-03');
+    expect(byName('Manchester City').primaryColor).toBe('#6CABDD');
+    expect(byName('Manchester City').stadiumName).toBe('Eastlands Bowl');
+
+    expect(byName('Liverpool').slotKey).toBe('eng-t1-04');
+    expect(byName('Liverpool').primaryColor).toBe('#C8102E');
+    expect(byName('Liverpool').stadiumName).toBe('Stanley Park Ground');
+
+    expect(byName('Man Utd').slotKey).toBe('eng-t1-05');
+    expect(byName('Man Utd').primaryColor).toBe('#DA291C');
+    expect(byName('Man Utd').stadiumName).toBe('Canal End Stadium');
+
+    expect(byName('Newcastle Utd').slotKey).toBe('eng-t1-07');
+    expect(byName('Newcastle Utd').primaryColor).toBe('#241F20');
+    expect(byName('Newcastle Utd').stadiumName).toBe('Barrack Road Ground');
+
+    expect(byName('Aston Villa').slotKey).toBe('eng-t1-08');
+    expect(byName('Aston Villa').primaryColor).toBe('#670E36');
+    expect(byName('Aston Villa').stadiumName).toBe('Aston Brook Park');
+
+    // Cross-tier promoted Sunderland keeps Premier Tier leagueId + Wearside identity
+    expect(byName('Sunderland').leagueId).toBe('league-eng-t1');
+    expect(byName('Sunderland').primaryColor).toBe('#EB172B');
+    expect(byName('Sunderland').stadiumName).toBe('Monkwearmouth Arena');
+
+    // Cross-tier relegated West Ham keeps Championship Tier leagueId + Stratford Park identity
+    expect(byName('West Ham').leagueId).toBe('league-eng-t2');
+    expect(byName('West Ham').primaryColor).toBe('#7A263A');
+    expect(byName('West Ham').stadiumName).toBe('Stratford Park');
+
+    // Unknown club gets its own clean stadium name rather than a random unrelated club's stadium
+    expect(byName('Custom Promoted FC').stadiumName).toBe('Custom Promoted FC Stadium');
+
+    // EA FC Italian unlicensed names match Inter / AC Milan slots accurately
+    expect(byName('Lombardia FC').slotKey).toBe('ita-t1-01');
+    expect(byName('Lombardia FC').primaryColor).toBe('#010E80');
+    expect(byName('Lombardia FC').stadiumName).toBe('Navigli Arena');
+
+    expect(byName('Milano FC').slotKey).toBe('ita-t1-02');
+    expect(byName('Milano FC').primaryColor).toBe('#FB090B');
+    expect(byName('Milano FC').stadiumName).toBe('Lombard North');
+  });
 });
