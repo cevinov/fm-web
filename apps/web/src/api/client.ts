@@ -71,6 +71,14 @@ export interface PackUploadResponse {
     playersParsed: number;
     rowsSkipped: number;
   };
+  sourceFileName?: string;
+  availableCsvFiles?: string[];
+}
+
+export interface KaggleSettingsStatus {
+  configured: boolean;
+  source: 'db' | 'env' | 'none';
+  username: string | null;
 }
 
 export interface PlayableClubSummary {
@@ -379,6 +387,49 @@ export const apiClient = {
   deletePack(packId: string): Promise<{ ok: boolean; packId: string }> {
     return requestJson<{ ok: boolean; packId: string }>(`/api/packs/${encodeURIComponent(packId)}`, {
       method: 'DELETE',
+    });
+  },
+
+  getKaggleStatus(): Promise<KaggleSettingsStatus> {
+    return requestJson<KaggleSettingsStatus>('/api/settings/kaggle');
+  },
+
+  saveKaggleCredentials(
+    body: { username: string; key: string } | { kaggleJson: string },
+  ): Promise<KaggleSettingsStatus> {
+    return requestJson<KaggleSettingsStatus>('/api/settings/kaggle', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteKaggleCredentials(): Promise<KaggleSettingsStatus> {
+    return requestJson<KaggleSettingsStatus>('/api/settings/kaggle', {
+      method: 'DELETE',
+    });
+  },
+
+  syncKagglePack(body: {
+    datasetSlug: string;
+    name?: string;
+    seasonYear?: number;
+    csvFileName?: string;
+  }): Promise<PackUploadResponse> {
+    return requestJson<PackUploadResponse>('/api/packs/sync/kaggle', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  syncUrlPack(body: {
+    url: string;
+    name?: string;
+    seasonYear?: number;
+    csvFileName?: string;
+  }): Promise<PackUploadResponse> {
+    return requestJson<PackUploadResponse>('/api/packs/sync/url', {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
   },
 

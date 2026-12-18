@@ -4,8 +4,9 @@ import { DEFAULT_TEAM_INSTRUCTIONS } from '@fm-web/engine';
 import { App } from '../App.js';
 import { InboxPage } from '../pages/InboxPage.js';
 import { SaveManagerPage } from '../pages/SaveManagerPage.js';
+import { PackManagerPanel } from '../components/saves/PackManagerPanel.js';
 import { useGameStore } from '../store/gameStore.js';
-import { apiClient, type DashboardPayload, type SaveSummary } from '../api/client.js';
+import { apiClient, type DashboardPayload, type PackMeta, type SaveSummary } from '../api/client.js';
 
 function makeSave(overrides: Partial<SaveSummary> = {}): SaveSummary {
   return {
@@ -626,6 +627,77 @@ describe('Career Creation, Checkpoints & App Shell Flow', () => {
           clubSlotKey: 'eng-t1-01',
         }),
       );
+    });
+  });
+
+  it('saves Kaggle credentials and pulls EA SPORTS FC 27 preset in PackManagerPanel', async () => {
+    const getStatusSpy = vi.spyOn(apiClient, 'getKaggleStatus').mockResolvedValue({
+      configured: false,
+      source: 'none',
+      username: null,
+    });
+    const saveCredsSpy = vi.spyOn(apiClient, 'saveKaggleCredentials').mockResolvedValue({
+      configured: true,
+      source: 'db',
+      username: 'alice',
+    });
+    const syncedPack: PackMeta = {
+      id: 'pack-fc27',
+      name: 'EA SPORTS FC 27',
+      format: 'eafc-csv',
+      version: 'fm-pack-v1',
+      seasonYear: 2026,
+      clubCount: 198,
+      playerCount: 5400,
+      warningsCount: 1,
+      fileName: 'pack-fc27.json',
+      createdAt: Date.now(),
+    };
+    const syncKaggleSpy = vi.spyOn(apiClient, 'syncKagglePack').mockResolvedValue({
+      packId: 'pack-fc27',
+      pack: syncedPack,
+      warnings: ["Skipped 1400 women's football row(s)."],
+      stats: { clubsParsed: 198, playersParsed: 5400, rowsSkipped: 1400 },
+      sourceFileName: 'fc27_players.csv',
+      availableCsvFiles: ['fc27_players.csv'],
+    });
+    vi.spyOn(apiClient, 'listPacks').mockResolvedValue({ packs: [syncedPack] });
+    const onSelect = vi.fn();
+
+    render(
+      <PackManagerPanel
+        packs={[]}
+        selectedPackId={null}
+        onSelectPackForNewCareer={onSelect}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(getStatusSpy).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /kaggle auto-sync/i }));
+    fireEvent.change(screen.getByLabelText(/kaggle username/i), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText(/kaggle api key/i), { target: { value: 'k-secret-123' } });
+    fireEvent.click(screen.getByRole('button', { name: /save kaggle key/i }));
+
+    await waitFor(() => {
+      expect(saveCredsSpy).toHaveBeenCalledWith({ username: 'alice', key: 'k-secret-123' });
+      expect(screen.getByText(/connected as/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /ea sports fc 27/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pull & import from kaggle/i }));
+
+    await waitFor(() => {
+      expect(syncKaggleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          datasetSlug: 'mikedpad/ea-sports-fc27-player-ratings',
+          seasonYear: 2026,
+        }),
+      );
+      expect(onSelect).toHaveBeenCalledWith('pack-fc27');
+      expect(screen.getByText(/imported ea sports fc 27/i)).toBeTruthy();
     });
   });
 });

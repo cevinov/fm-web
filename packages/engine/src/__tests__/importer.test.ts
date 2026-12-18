@@ -394,8 +394,8 @@ describe('Real-world EA FC CSV & fm-pack-v1 importer', () => {
     const res = parseEaFcCsvToPack(fc27Csv, 'EA SPORTS FC 27', 2026);
     expect(res.errors).toHaveLength(0);
     expect(res.pack).not.toBeNull();
-    expect(res.stats.clubsParsed).toBe(1);
-    expect(res.stats.playersParsed).toBe(2);
+    expect(res.stats?.clubsParsed).toBe(1);
+    expect(res.stats?.playersParsed).toBe(2);
 
     const palmer = res.pack!.players.find((p) => p.name === 'Cole Palmer')!;
     expect(palmer).toBeDefined();
