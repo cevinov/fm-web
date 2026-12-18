@@ -211,7 +211,7 @@ function issueUserWarningOrUltimatumIfNeeded(
     return { ultimatumJustIssued };
   }
 
-  if (conf < 40) {
+  if (conf < 40 && !managerState.ultimatum) {
     const recentlyWarned =
       managerState.lastWarningDate != null &&
       diffIsoDays(managerState.lastWarningDate, date) < 14;

@@ -1,5 +1,8 @@
 import type { SeededRng } from '../prng.js';
-import { computeRolloverPrizeAndBudgets } from '../finances/ledger.js';
+import {
+  computeClubWeeklyWageCommitUsd,
+  computeRolloverPrizeAndBudgets,
+} from '../finances/ledger.js';
 import { createDefaultTactic } from '../tactics/roles.js';
 import { resolveBackgroundMatch } from '../match/ai-resolver.js';
 import { settleSeasonRolloverTransfersAndLoans } from '../transfers/executor.js';
@@ -763,6 +766,24 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
 
   // Settle expired loans/mandatory buyouts, July 1 Bosman/pending arrivals, and expiring contracts
   settleSeasonRolloverTransfersAndLoans(nextWorld, nextSeasonYear, rng.fork(9100));
+
+  // Recompute next-season wageBudgetWeeklyUsd from the post-settlement roster so returning loanees
+  // and July 1 Bosman arrivals are covered while released Free Agents do not artificially inflate budgets
+  const leagueTierById = new Map(nextWorld.leagues.map((l) => [l.id, l.tier]));
+  for (const club of nextWorld.clubs) {
+    if (club.isOuterWorld) continue;
+    const tier = leagueTierById.get(club.leagueId) ?? (club.reputation >= 7000 ? 1 : 2);
+    const repNorm = Math.max(0, Math.min(1, (club.reputation - 4000) / 5200));
+    const committedWages = computeClubWeeklyWageCommitUsd(nextWorld, club.id);
+    const baseWageRaw =
+      tier === 1
+        ? Math.max(450_000, 400_000 + Math.pow(repNorm, 1.85) * 3_200_000)
+        : Math.max(100_000, 90_000 + Math.pow(repNorm, 1.6) * 450_000);
+    const baseWageBudget = Math.round(baseWageRaw / 1_000) * 1_000;
+    const headroomMult = club.balanceUsd >= 0 ? (tier === 1 ? 1.15 : 1.08) : 1.02;
+    const headroomWageBudget = Math.round((committedWages * headroomMult) / 1_000) * 1_000;
+    club.wageBudgetWeeklyUsd = Math.max(committedWages, baseWageBudget, headroomWageBudget);
+  }
 
   return {
     world: nextWorld,

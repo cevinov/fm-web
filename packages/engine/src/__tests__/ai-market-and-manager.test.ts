@@ -7,6 +7,8 @@ import {
   rolloverSeason,
   executeLoanActivation,
   executeTransfer,
+  computeReservedTransferBudgetUsd,
+  computeClubWeeklyWageCommitUsd,
   tickAiTransferMarket,
   generateOffersForListedPlayer,
   checkShortlistAndExpiryAlerts,
@@ -720,5 +722,227 @@ describe('Task 4: Day-Tick, Match Report & July 1 Rollover Integration', () => {
     // Board expectations refreshed for 2026
     expect(rolled.world.boardExpectations!.length).toBeGreaterThan(100);
     expect(rolled.world.boardExpectations!.every((e) => e.seasonYear === 2026)).toBe(true);
+  });
+
+  it('releases reserved transfer budget when contract negotiations or abandoned CONTRACT_STAGE/ACCEPTED offers expire (Fix Round 1)', () => {
+    const world = generateStarterWorld(717, 2025);
+    const userClub = world.clubs.find((c) => c.slotKey === 'eng-t1-01')!;
+    const targetA = world.players.find((p) => p.clubId === 'club-esp-t1-02')!;
+    const targetB = world.players.find((p) => p.clubId === 'club-ger-t1-02')!;
+
+    const worldWithStale: typeof world = {
+      ...world,
+      currentDate: '2025-07-30',
+      transferOffers: [
+        {
+          id: 'offer-linked-neg-exp',
+          fromClubId: userClub.id,
+          toClubId: targetA.clubId,
+          playerId: targetA.id,
+          offerType: 'PERMANENT',
+          upfrontFeeUsd: 20_000_000,
+          installments: null,
+          bonuses: {},
+          sellOnPct: 0,
+          loanWageSplitPct: null,
+          monthlyLoanFeeUsd: null,
+          optionalBuyFeeUsd: null,
+          mandatoryBuyFeeUsd: null,
+          loanEndDate: null,
+          status: 'CONTRACT_STAGE',
+          round: 2,
+          patience: 70,
+          lastActor: 'AI',
+          negotiationLog: [],
+          expiresDate: '2025-08-10', // Not yet past expiresDate, but its linked ContractNegotiation expires (>14d)
+          createdDate: '2025-07-15',
+        },
+        {
+          id: 'offer-abandoned-accepted',
+          fromClubId: userClub.id,
+          toClubId: targetB.clubId,
+          playerId: targetB.id,
+          offerType: 'PERMANENT',
+          upfrontFeeUsd: 15_000_000,
+          installments: null,
+          bonuses: {},
+          sellOnPct: 0,
+          loanWageSplitPct: null,
+          monthlyLoanFeeUsd: null,
+          optionalBuyFeeUsd: null,
+          mandatoryBuyFeeUsd: null,
+          loanEndDate: null,
+          status: 'ACCEPTED',
+          round: 1,
+          patience: 90,
+          lastActor: 'AI',
+          negotiationLog: [],
+          expiresDate: '2025-07-30', // Past expiresDate on 2025-07-31 with no active negotiation
+          createdDate: '2025-07-23',
+        },
+      ],
+      contractNegotiations: [
+        {
+          id: 'neg-stale-1',
+          playerId: targetA.id,
+          clubId: userClub.id,
+          linkedOfferId: 'offer-linked-neg-exp',
+          negotiationType: 'TRANSFER',
+          status: 'OPEN',
+          round: 1,
+          patience: 80,
+          currentDemand: {
+            wageWeeklyUsd: 100_000,
+            contractYears: 4,
+            agreedPlayingTime: 'REGULAR_STARTER',
+            appearanceBonusUsd: 0,
+            goalBonusUsd: 0,
+            cleanSheetBonusUsd: 0,
+            releaseClauseUsd: null,
+            signingBonusUsd: 0,
+          },
+          lastOffer: null,
+          negotiationLog: [],
+          createdDate: '2025-07-15', // 16 days before 2025-07-31 -> expires!
+        },
+      ],
+      inbox: [
+        {
+          id: 'inbox-offer-linked-neg',
+          date: '2025-07-15',
+          category: 'TRANSFER',
+          subject: 'Offer Accepted',
+          body: 'Enter contract talks.',
+          sender: 'Director of Football',
+          read: false,
+          mandatoryAction: true,
+          relatedOfferId: 'offer-linked-neg-exp',
+        },
+      ],
+    };
+
+    // Before tick: $35M reserved
+    expect(
+      computeReservedTransferBudgetUsd(
+        userClub.id,
+        worldWithStale.transferOffers!,
+        worldWithStale.pendingTransfers!,
+      ),
+    ).toBe(35_000_000);
+
+    const tick = advanceOneDay(worldWithStale, userClub.id, createRng(42));
+    expect(tick.world.contractNegotiations!.find((n) => n.id === 'neg-stale-1')!.status).toBe('EXPIRED');
+    expect(tick.world.transferOffers!.find((o) => o.id === 'offer-linked-neg-exp')!.status).toBe('EXPIRED');
+    expect(tick.world.transferOffers!.find((o) => o.id === 'offer-abandoned-accepted')!.status).toBe('EXPIRED');
+    expect(tick.world.inbox.find((m) => m.id === 'inbox-offer-linked-neg')!.mandatoryAction).toBe(false);
+    expect(
+      computeReservedTransferBudgetUsd(
+        userClub.id,
+        tick.world.transferOffers!,
+        tick.world.pendingTransfers!,
+      ),
+    ).toBe(0);
+  });
+
+  it('recomputes rollover wageBudgetWeeklyUsd from post-settlement roster (covers Bosman/returning loanees without inflating for released players) (Fix Round 1)', () => {
+    const world = generateStarterWorld(727, 2025);
+    for (let i = 0; i < world.fixtures.length; i++) {
+      world.fixtures[i].status = 'PLAYED';
+      world.fixtures[i].homeGoals = 1;
+      world.fixtures[i].awayGoals = 0;
+    }
+
+    // Club A (small Tier 2 club) signs a high-wage Bosman arrival -> post-settlement committed wages must be covered
+    const clubA = world.clubs.find((c) => c.slotKey === 'eng-t2-20')!;
+    const sellerClub = world.clubs.find((c) => c.slotKey === 'esp-t1-01')!;
+    const bosmanStar = world.players.find((p) => p.clubId === sellerClub.id && p.primaryPosition === 'ST')!;
+    bosmanStar.contractExpiry = '2026-06-30';
+    world.currentDate = '2026-01-15';
+    executeTransfer(world, {
+      playerId: bosmanStar.id,
+      toClubId: clubA.id,
+      fromClubId: sellerClub.id,
+      transferType: 'BOSMAN',
+      contractTerms: {
+        wageWeeklyUsd: 450_000,
+        contractYears: 3,
+        agreedPlayingTime: 'STAR_PLAYER',
+        appearanceBonusUsd: 0,
+        goalBonusUsd: 0,
+        cleanSheetBonusUsd: 0,
+        releaseClauseUsd: null,
+        signingBonusUsd: 0,
+      },
+      date: '2026-01-15',
+    });
+
+    // Club B (small Tier 2 club) has a huge-wage player expiring 2026-06-30 -> released to Free Agent, must NOT inflate next-season wage budget
+    const clubB = world.clubs.find((c) => c.slotKey === 'eng-t2-19')!;
+    const departingStar = world.players.find((p) => p.clubId === clubB.id && p.primaryPosition !== 'GK')!;
+    departingStar.wageWeeklyUsd = 900_000;
+    departingStar.contractExpiry = '2026-06-30';
+
+    const rolled = rolloverSeason(world, createRng(919));
+
+    const clubAAfter = rolled.world.clubs.find((c) => c.id === clubA.id)!;
+    const clubACommitted = computeClubWeeklyWageCommitUsd(rolled.world, clubA.id);
+    expect(clubAAfter.wageBudgetWeeklyUsd).toBeGreaterThanOrEqual(clubACommitted);
+
+    const clubBAfter = rolled.world.clubs.find((c) => c.id === clubB.id)!;
+    const clubBCommitted = computeClubWeeklyWageCommitUsd(rolled.world, clubB.id);
+    expect(rolled.world.players.find((p) => p.id === departingStar.id)!.clubId).toBe(FREE_AGENT_CLUB_ID);
+    // Without the $900K/wk departed player, clubB's wage budget must stay realistic (well below $900K/wk)
+    expect(clubBAfter.wageBudgetWeeklyUsd).toBeLessThan(800_000);
+    expect(clubBAfter.wageBudgetWeeklyUsd).toBeGreaterThanOrEqual(clubBCommitted);
+  });
+
+  it('does not fire a Board Warning ("avoid a formal ultimatum") while a Board Ultimatum is already active (Fix Round 1)', () => {
+    const world = generateStarterWorld(737, 2025);
+    const userClub = world.clubs.find((c) => c.slotKey === 'eng-t1-05')!;
+    const oppClub = world.clubs.find((c) => c.slotKey === 'eng-t1-06')!;
+    oppClub.reputation = userClub.reputation;
+    const userIds = world.players.filter((p) => p.clubId === userClub.id).slice(0, 11).map((p) => p.id);
+    const oppIds = world.players.filter((p) => p.clubId === oppClub.id).slice(0, 11).map((p) => p.id);
+
+    // Jump straight from conf 42 (no warning yet) to < 30 via losing streak, issuing an ultimatum
+    userClub.boardConfidence = 42;
+    world.managerState!.performanceScore = 42;
+    world.managerState!.lossStreak = 4; // Next loss is 5th (-13 extra + -4 base = -17 -> conf 25 < 30 -> ultimatum!)
+    world.managerState!.lastWarningDate = null;
+
+    const fix1: Fixture = {
+      id: 'ult-no-warn-1',
+      leagueId: userClub.leagueId,
+      seasonYear: 2025,
+      round: 5,
+      date: '2025-09-14',
+      homeClubId: oppClub.id,
+      awayClubId: userClub.id,
+      status: 'PLAYED',
+      homeGoals: 1,
+      awayGoals: 0,
+    };
+    world.fixtures.push(fix1);
+    scoreMatchForManager(world, fix1, makeMinimalReport(fix1, 1, 0, oppIds, userIds), userClub.id, createRng(1));
+    expect(world.managerState!.ultimatum).not.toBeNull();
+    expect(world.inbox.some((m) => m.id.startsWith('inbox-board-warning-'))).toBe(false);
+
+    // Next match while ultimatum is STILL active (draw -> conf stays 25 < 40): must NOT fire a Board Warning!
+    const fix2: Fixture = {
+      id: 'ult-no-warn-2',
+      leagueId: userClub.leagueId,
+      seasonYear: 2025,
+      round: 6,
+      date: '2025-09-21',
+      homeClubId: userClub.id,
+      awayClubId: oppClub.id,
+      status: 'PLAYED',
+      homeGoals: 1,
+      awayGoals: 1,
+    };
+    world.fixtures.push(fix2);
+    scoreMatchForManager(world, fix2, makeMinimalReport(fix2, 1, 1, userIds, oppIds), userClub.id, createRng(2));
+    expect(world.managerState!.ultimatum).not.toBeNull();
+    expect(world.inbox.some((m) => m.id.startsWith('inbox-board-warning-'))).toBe(false);
   });
 });

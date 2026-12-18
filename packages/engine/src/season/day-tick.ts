@@ -528,30 +528,52 @@ export function advanceOneDay(
   const settledPending = settlePendingTransfersForDate(nextWorld, nextDate);
   mergeInboxMessages(nextWorld, settledPending.inboxItems, newInboxItems);
 
-  // 3. Expire stale transfer offers past expiresDate & clear mandatoryAction so user never soft-locks
+  // 3. Expire stale contract negotiations & transfer offers past expiresDate (releasing reserved budget & clearing mandatoryAction)
   const expiredOfferIds = new Set<string>();
+  const offerById = new Map((nextWorld.transferOffers ?? []).map((o) => [o.id, o]));
+  const activeNegotiationOfferIds = new Set<string>();
+
+  for (const neg of nextWorld.contractNegotiations ?? []) {
+    if (neg.status !== 'OPEN' && neg.status !== 'COUNTERED') continue;
+    if (diffIsoDays(neg.createdDate, nextDate) > 14) {
+      neg.status = 'EXPIRED';
+      if (neg.linkedOfferId) {
+        const linked = offerById.get(neg.linkedOfferId);
+        if (
+          linked &&
+          (linked.status === 'CONTRACT_STAGE' ||
+            linked.status === 'ACCEPTED' ||
+            linked.status === 'NEGOTIATING' ||
+            linked.status === 'COUNTERED')
+        ) {
+          linked.status = 'EXPIRED';
+          expiredOfferIds.add(linked.id);
+        }
+      }
+    } else if (neg.linkedOfferId) {
+      activeNegotiationOfferIds.add(neg.linkedOfferId);
+    }
+  }
+
   for (const offer of nextWorld.transferOffers ?? []) {
-    if (
-      (offer.status === 'NEGOTIATING' || offer.status === 'COUNTERED') &&
-      offer.expiresDate < nextDate
+    if (offer.expiresDate >= nextDate) continue;
+    if (offer.status === 'NEGOTIATING' || offer.status === 'COUNTERED') {
+      offer.status = 'EXPIRED';
+      expiredOfferIds.add(offer.id);
+    } else if (
+      (offer.status === 'ACCEPTED' || offer.status === 'CONTRACT_STAGE') &&
+      !activeNegotiationOfferIds.has(offer.id)
     ) {
       offer.status = 'EXPIRED';
       expiredOfferIds.add(offer.id);
     }
   }
+
   if (expiredOfferIds.size > 0) {
     for (const msg of nextWorld.inbox) {
       if (msg.relatedOfferId && expiredOfferIds.has(msg.relatedOfferId) && msg.mandatoryAction) {
         msg.mandatoryAction = false;
       }
-    }
-  }
-  for (const neg of nextWorld.contractNegotiations ?? []) {
-    if (
-      (neg.status === 'OPEN' || neg.status === 'COUNTERED') &&
-      diffIsoDays(neg.createdDate, nextDate) > 14
-    ) {
-      neg.status = 'EXPIRED';
     }
   }
 
