@@ -219,3 +219,31 @@ export type {
   SubmitContractOfferResult,
   WithdrawContractNegotiationResult,
 } from './transfers/negotiations.js';
+
+export {
+  computeClubWeeklyWageCommitUsd,
+  computeFfpStatus,
+  computeClubFinancesSummary,
+  applyBudgetSplit,
+  recordMatchdayFinancesAndBonuses,
+  processMonthlyFinances,
+  computeRolloverPrizeAndBudgets,
+} from './finances/ledger.js';
+export type {
+  MonthlyFinanceBreakdown,
+  ClubFinancesSummary,
+} from './finances/ledger.js';
+
+export {
+  executeTransfer,
+  executeLoanActivation,
+  recallLoanPlayer,
+  settlePendingTransfersForDate,
+  settleSeasonRolloverTransfersAndLoans,
+} from './transfers/executor.js';
+export type {
+  ExecuteTransferInput,
+  ExecuteTransferResult,
+  ActivateLoanInput,
+  ActivateLoanResult,
+} from './transfers/executor.js';
