@@ -1,0 +1,324 @@
+import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+export const metaState = sqliteTable('meta_state', {
+  id: integer('id').primaryKey(),
+  schemaVersion: integer('schema_version').notNull().default(1),
+  seed: integer('seed').notNull(),
+  seasonYear: integer('season_year').notNull(),
+  currentDate: text('current_date').notNull(),
+  userClubId: text('user_club_id').notNull(),
+  managerName: text('manager_name').notNull(),
+  seasonHistoryJson: text('season_history_json'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const nations = sqliteTable('nations', {
+  id: text('id').primaryKey(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  reputation: integer('reputation'),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const leagues = sqliteTable(
+  'leagues',
+  {
+    id: text('id').primaryKey(),
+    slotKey: text('slot_key').notNull(),
+    nationId: text('nation_id')
+      .notNull()
+      .references(() => nations.id),
+    name: text('name').notNull(),
+    tier: integer('tier').notNull(),
+    teamCount: integer('team_count').notNull(),
+    promotionSpots: integer('promotion_spots').notNull(),
+    promotionPlayoffSpots: integer('promotion_playoff_spots').notNull(),
+    relegationSpots: integer('relegation_spots').notNull(),
+    relegationPlayoffSpots: integer('relegation_playoff_spots').notNull(),
+    reputation: integer('reputation').notNull(),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [index('idx_leagues_nation_id').on(table.nationId)],
+);
+
+/**
+ * Clubs table. `nationId` and `leagueId` intentionally omit FK constraints onto
+ * `nations`/`leagues` so outer-world clubs (`outer-*` IDs) persist cleanly
+ * with `PRAGMA foreign_keys = ON`.
+ */
+export const clubs = sqliteTable(
+  'clubs',
+  {
+    id: text('id').primaryKey(),
+    slotKey: text('slot_key').notNull(),
+    name: text('name').notNull(),
+    shortName: text('short_name').notNull(),
+    nationId: text('nation_id').notNull(),
+    leagueId: text('league_id').notNull(),
+    isOuterWorld: integer('is_outer_world', { mode: 'boolean' }).notNull().default(false),
+    primaryColor: text('primary_color').notNull(),
+    secondaryColor: text('secondary_color').notNull(),
+    reputation: integer('reputation').notNull(),
+    stadiumName: text('stadium_name').notNull(),
+    stadiumCapacity: integer('stadium_capacity').notNull(),
+    balanceUsd: integer('balance_usd').notNull(),
+    transferBudgetUsd: integer('transfer_budget_usd').notNull(),
+    wageBudgetWeeklyUsd: integer('wage_budget_weekly_usd').notNull(),
+    facilitiesJson: text('facilities_json').notNull(),
+    staffSummaryJson: text('staff_summary_json').notNull(),
+    tacticalCohesion: real('tactical_cohesion'),
+    rivalClubIdsJson: text('rival_club_ids_json'),
+    boardConfidence: integer('board_confidence'),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    index('idx_clubs_league_id').on(table.leagueId),
+    index('idx_clubs_nation_id').on(table.nationId),
+    index('idx_clubs_slot_key').on(table.slotKey),
+  ],
+);
+
+export const players = sqliteTable(
+  'players',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    name: text('name').notNull(),
+    shortName: text('short_name').notNull(),
+    nationality: text('nationality').notNull(),
+    age: integer('age').notNull(),
+    dateOfBirth: text('date_of_birth').notNull(),
+    preferredFoot: text('preferred_foot').notNull(),
+    primaryPosition: text('primary_position').notNull(),
+    positionsJson: text('positions_json').notNull(),
+    attributesJson: text('attributes_json').notNull(),
+    ca: integer('ca').notNull(),
+    pa: integer('pa').notNull(),
+    condition: real('condition').notNull(),
+    sharpness: real('sharpness').notNull(),
+    fatigue: real('fatigue').notNull(),
+    morale: real('morale').notNull(),
+    form: real('form').notNull(),
+    knockSeverity: integer('knock_severity').notNull(),
+    injuryDaysRemaining: integer('injury_days_remaining').notNull(),
+    injuryType: text('injury_type'),
+    suspendedMatches: integer('suspended_matches').notNull(),
+    shirtNumber: integer('shirt_number').notNull(),
+    marketValueUsd: integer('market_value_usd').notNull(),
+    wage: integer('wage').notNull(),
+    contractExpiry: text('contract_expiry').notNull(),
+    agreedPlayingTime: text('agreed_playing_time').notNull(),
+    seasonStatsJson: text('season_stats_json').notNull(),
+    extrasJson: text('extras_json').notNull().default('{}'),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    index('idx_players_club_id').on(table.clubId),
+    index('idx_players_ca').on(table.ca),
+    index('idx_players_pa').on(table.pa),
+    index('idx_players_age').on(table.age),
+    index('idx_players_primary_position').on(table.primaryPosition),
+    index('idx_players_morale').on(table.morale),
+    index('idx_players_condition').on(table.condition),
+    index('idx_players_contract_expiry').on(table.contractExpiry),
+    index('idx_players_wage').on(table.wage),
+  ],
+);
+
+export const staff = sqliteTable(
+  'staff',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    name: text('name').notNull(),
+    nationality: text('nationality').notNull(),
+    age: integer('age').notNull(),
+    role: text('role').notNull(),
+    attributesJson: text('attributes_json').notNull(),
+    wageWeeklyUsd: integer('wage_weekly_usd').notNull(),
+    contractExpiry: text('contract_expiry').notNull(),
+    reputation: integer('reputation'),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    index('idx_staff_club_id').on(table.clubId),
+    index('idx_staff_role').on(table.role),
+  ],
+);
+
+export const tactics = sqliteTable(
+  'tactics',
+  {
+    tacticKey: text('tactic_key').primaryKey(),
+    id: text('id').notNull(),
+    clubId: text('club_id').notNull(),
+    name: text('name').notNull(),
+    formation: text('formation').notNull(),
+    mentality: text('mentality').notNull(),
+    instructionsJson: text('instructions_json').notNull(),
+    slotsJson: text('slots_json').notNull(),
+    benchIdsJson: text('bench_ids_json').notNull(),
+    familiarity: real('familiarity').notNull(),
+  },
+  (table) => [index('idx_tactics_club_id').on(table.clubId)],
+);
+
+export const fixtures = sqliteTable(
+  'fixtures',
+  {
+    id: text('id').primaryKey(),
+    leagueId: text('league_id').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    round: integer('round').notNull(),
+    date: text('date').notNull(),
+    homeClubId: text('home_club_id').notNull(),
+    awayClubId: text('away_club_id').notNull(),
+    status: text('status').notNull(),
+    homeGoals: integer('home_goals'),
+    awayGoals: integer('away_goals'),
+    isDerby: integer('is_derby', { mode: 'boolean' }),
+    attendance: integer('attendance'),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    index('idx_fixtures_league_id').on(table.leagueId),
+    index('idx_fixtures_date').on(table.date),
+    index('idx_fixtures_status').on(table.status),
+    index('idx_fixtures_home_club_id').on(table.homeClubId),
+    index('idx_fixtures_away_club_id').on(table.awayClubId),
+  ],
+);
+
+export const matchReports = sqliteTable('match_reports', {
+  fixtureId: text('fixture_id')
+    .primaryKey()
+    .references(() => fixtures.id, { onDelete: 'cascade' }),
+  homeClubId: text('home_club_id').notNull(),
+  awayClubId: text('away_club_id').notNull(),
+  homeGoals: integer('home_goals').notNull(),
+  awayGoals: integer('away_goals').notNull(),
+  reportJson: text('report_json').notNull(),
+});
+
+export const inboxMessages = sqliteTable(
+  'inbox_messages',
+  {
+    id: text('id').primaryKey(),
+    date: text('date').notNull(),
+    category: text('category').notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    sender: text('sender').notNull(),
+    read: integer('read', { mode: 'boolean' }).notNull().default(false),
+    mandatoryAction: integer('mandatory_action', { mode: 'boolean' }),
+    relatedFixtureId: text('related_fixture_id'),
+    relatedClubId: text('related_club_id'),
+    relatedPlayerId: text('related_player_id'),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    index('idx_inbox_date').on(table.date),
+    index('idx_inbox_read').on(table.read),
+    index('idx_inbox_category').on(table.category),
+  ],
+);
+
+// Forward-ready tables for Milestones 2–4
+export const transferOffers = sqliteTable(
+  'transfer_offers',
+  {
+    id: text('id').primaryKey(),
+    fromClubId: text('from_club_id').notNull(),
+    toClubId: text('to_club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    offerType: text('offer_type').notNull(),
+    upfrontFeeUsd: integer('upfront_fee_usd').notNull(),
+    installmentsJson: text('installments_json').notNull(),
+    bonusesJson: text('bonuses_json').notNull(),
+    sellOnPct: integer('sell_on_pct').notNull().default(0),
+    loanWageSplitPct: integer('loan_wage_split_pct'),
+    optionalBuyFeeUsd: integer('optional_buy_fee_usd'),
+    mandatoryBuyFeeUsd: integer('mandatory_buy_fee_usd'),
+    status: text('status').notNull(),
+    expiresDate: text('expires_date').notNull(),
+    createdDate: text('created_date').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_transfer_offers_player_id').on(table.playerId),
+    index('idx_transfer_offers_status').on(table.status),
+  ],
+);
+
+export const scoutingAssignments = sqliteTable(
+  'scouting_assignments',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    scoutStaffId: text('scout_staff_id').notNull(),
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id').notNull(),
+    knowledgePct: integer('knowledge_pct').notNull().default(0),
+    reportJson: text('report_json'),
+    status: text('status').notNull(),
+    startedDate: text('started_date').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_scouting_club_id').on(table.clubId),
+    index('idx_scouting_target_id').on(table.targetId),
+  ],
+);
+
+export const playerPromises = sqliteTable(
+  'player_promises',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    promiseType: text('promise_type').notNull(),
+    description: text('description').notNull(),
+    targetDate: text('target_date').notNull(),
+    status: text('status').notNull(),
+    createdDate: text('created_date').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_player_promises_player_id').on(table.playerId),
+    index('idx_player_promises_club_id').on(table.clubId),
+  ],
+);
+
+export const boardExpectations = sqliteTable(
+  'board_expectations',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    competitionId: text('competition_id').notNull(),
+    expectationType: text('expectation_type').notNull(),
+    targetValue: text('target_value').notNull(),
+    importance: text('importance').notNull(),
+    boardConfidence: integer('board_confidence').notNull(),
+    status: text('status').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_board_expectations_club_id').on(table.clubId)],
+);
+
+export const saveSchema = {
+  metaState,
+  nations,
+  leagues,
+  clubs,
+  players,
+  staff,
+  tactics,
+  fixtures,
+  matchReports,
+  inboxMessages,
+  transferOffers,
+  scoutingAssignments,
+  playerPromises,
+  boardExpectations,
+};
