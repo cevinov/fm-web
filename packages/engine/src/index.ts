@@ -247,3 +247,18 @@ export type {
   ActivateLoanInput,
   ActivateLoanResult,
 } from './transfers/executor.js';
+
+export {
+  tickAiTransferMarket,
+  generateOffersForListedPlayer,
+  checkShortlistAndExpiryAlerts,
+} from './transfers/ai-market.js';
+
+export {
+  scoreToManagerGrade,
+  initializeBoardExpectations,
+  scoreMatchForManager,
+  applyMonthlyFinanceManagerCheck,
+  findAvailableTakeoverClubs,
+  takeOverClubAfterSacking,
+} from './season/manager-performance.js';

@@ -1,6 +1,8 @@
 import type { SeededRng } from '../prng.js';
+import { computeRolloverPrizeAndBudgets } from '../finances/ledger.js';
 import { createDefaultTactic } from '../tactics/roles.js';
 import { resolveBackgroundMatch } from '../match/ai-resolver.js';
+import { settleSeasonRolloverTransfersAndLoans } from '../transfers/executor.js';
 import type {
   Club,
   Fixture,
@@ -12,6 +14,7 @@ import type {
   WorldSnapshot,
 } from '../types/domain.js';
 import type { Tactic } from '../types/tactics.js';
+import { createInitialBoardExpectations } from '../world/generator.js';
 import { TOP_FIVE_PYRAMIDS } from '../world/pyramids.js';
 import { scheduleLeagueFixtures } from '../world/scheduler.js';
 
@@ -506,6 +509,7 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
   const promotions: SeasonClubTransfer[] = [];
   const relegations: SeasonClubTransfer[] = [];
   const leagueWinners: Record<string, string> = {};
+  const standingsByLeague = new Map<string, StandingRow[]>();
 
   for (let nationIdx = 0; nationIdx < world.nations.length; nationIdx++) {
     const nation = world.nations[nationIdx];
@@ -518,6 +522,8 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
 
     const t1Table = computeLeagueTable(t1.id, t1Ids, world.fixtures, { clubs, league: t1 });
     const t2Table = computeLeagueTable(t2.id, t2Ids, world.fixtures, { clubs, league: t2 });
+    standingsByLeague.set(t1.id, t1Table);
+    standingsByLeague.set(t2.id, t2Table);
 
     if (t1Table.length > 0) leagueWinners[t1.id] = t1Table[0].clubId;
     if (t2Table.length > 0) leagueWinners[t2.id] = t2Table[0].clubId;
@@ -665,13 +671,13 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
     relegations,
   };
 
-  const rolloverDate = `${nextSeasonYear}-08-01`;
+  const rolloverDate = `${nextSeasonYear}-07-01`;
   const rolloverMsg: InboxMessage = {
     id: `inbox-rollover-${nextSeasonYear}`,
     date: rolloverDate,
     category: 'LEAGUE',
     subject: `${nextSeasonYear}/${String(nextSeasonYear + 1).slice(-2)} Season Schedule Announced`,
-    body: `The ${world.seasonYear}/${String(world.seasonYear + 1).slice(-2)} campaign has concluded with ${promotions.length} clubs promoted and ${relegations.length} clubs relegated. Fixtures for ${nextSeasonYear}/${String(nextSeasonYear + 1).slice(-2)} are now live.`,
+    body: `The ${world.seasonYear}/${String(world.seasonYear + 1).slice(-2)} campaign has concluded with ${promotions.length} clubs promoted and ${relegations.length} clubs relegated. The Summer transfer window and ${nextSeasonYear}/${String(nextSeasonYear + 1).slice(-2)} fixtures are now live.`,
     sender: 'League Competitions Committee',
     read: false,
   };
@@ -680,20 +686,86 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
     m.id.startsWith('inbox-season-complete-') ? { ...m, read: true, mandatoryAction: false } : m,
   );
 
+  const clonedTactics: Record<string, Tactic> = {};
+  for (const [clubId, tac] of Object.entries(world.tactics)) {
+    clonedTactics[clubId] = {
+      ...tac,
+      slots: tac.slots.map((s) => ({ ...s })),
+      benchIds: [...tac.benchIds],
+      instructions: { ...tac.instructions },
+    };
+  }
+
+  const nextManagerState = world.managerState
+    ? world.managerState.status === 'ACTIVE'
+      ? {
+          ...world.managerState,
+          performanceScore: 75,
+          grade: 'A' as const,
+          lossStreak: 0,
+          winStreak: 0,
+          ultimatum: null,
+          lastWarningDate: null,
+          careerRecord: { ...world.managerState.careerRecord },
+        }
+      : {
+          ...world.managerState,
+          careerRecord: { ...world.managerState.careerRecord },
+          ultimatum: world.managerState.ultimatum ? { ...world.managerState.ultimatum } : null,
+        }
+    : undefined;
+
+  const nextWorld: WorldSnapshot = {
+    ...world,
+    seasonYear: nextSeasonYear,
+    currentDate: rolloverDate,
+    clubs,
+    players,
+    staff,
+    tactics: clonedTactics,
+    fixtures: nextFixtures,
+    inbox: [rolloverMsg, ...cleanedPrevInbox],
+    matchReports: {},
+    seasonHistory: [...(world.seasonHistory ?? []), summary],
+    transferOffers: (world.transferOffers ?? []).map((o) => ({
+      ...o,
+      installments: o.installments ? { ...o.installments } : null,
+      bonuses: { ...o.bonuses },
+      negotiationLog: o.negotiationLog.map((e) => ({ ...e })),
+    })),
+    contractNegotiations: (world.contractNegotiations ?? []).map((n) => ({
+      ...n,
+      currentDemand: { ...n.currentDemand },
+      lastOffer: n.lastOffer ? { ...n.lastOffer } : null,
+      negotiationLog: n.negotiationLog.map((e) => ({ ...e })),
+    })),
+    activeLoans: (world.activeLoans ?? []).map((l) => ({
+      ...l,
+      preAgreedContract: l.preAgreedContract ? { ...l.preAgreedContract } : null,
+    })),
+    pendingTransfers: (world.pendingTransfers ?? []).map((pt) => ({
+      ...pt,
+      bonuses: { ...pt.bonuses },
+      contractTerms: pt.contractTerms ? { ...pt.contractTerms } : null,
+      loanTerms: pt.loanTerms ? { ...pt.loanTerms } : null,
+    })),
+    installmentSchedules: (world.installmentSchedules ?? []).map((s) => ({ ...s })),
+    transferClauses: (world.transferClauses ?? []).map((c) => ({ ...c })),
+    transferHistory: [...(world.transferHistory ?? [])],
+    shortlist: [...(world.shortlist ?? [])],
+    financeLedger: [...(world.financeLedger ?? [])],
+    managerState: nextManagerState,
+    boardExpectations: createInitialBoardExpectations(world.leagues, clubs, nextSeasonYear),
+  };
+
+  // Award league finish prize money and refresh next-season transfer & wage budgets
+  computeRolloverPrizeAndBudgets(nextWorld, standingsByLeague);
+
+  // Settle expired loans/mandatory buyouts, July 1 Bosman/pending arrivals, and expiring contracts
+  settleSeasonRolloverTransfersAndLoans(nextWorld, nextSeasonYear, rng.fork(9100));
+
   return {
-    world: {
-      ...world,
-      seasonYear: nextSeasonYear,
-      currentDate: rolloverDate,
-      clubs,
-      players,
-      staff,
-      tactics: { ...world.tactics },
-      fixtures: nextFixtures,
-      inbox: [rolloverMsg, ...cleanedPrevInbox],
-      matchReports: {},
-      seasonHistory: [...(world.seasonHistory ?? []), summary],
-    },
+    world: nextWorld,
     promotions,
     relegations,
   };

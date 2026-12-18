@@ -1,6 +1,18 @@
-import type { SeededRng } from '../prng.js';
-import { resolveEligibleMatchTactic } from './standings.js';
+import { createRng, type SeededRng } from '../prng.js';
+import {
+  processMonthlyFinances,
+  recordMatchdayFinancesAndBonuses,
+} from '../finances/ledger.js';
 import { resolveBackgroundMatch } from '../match/ai-resolver.js';
+import {
+  checkShortlistAndExpiryAlerts,
+  tickAiTransferMarket,
+} from '../transfers/ai-market.js';
+import { settlePendingTransfersForDate } from '../transfers/executor.js';
+import {
+  diffIsoDays,
+  getTransferWindowStatus,
+} from '../transfers/windows.js';
 import type {
   Club,
   Fixture,
@@ -9,8 +21,21 @@ import type {
   WorldSnapshot,
 } from '../types/domain.js';
 import type { MatchReport } from '../types/match.js';
+import type { Tactic } from '../types/tactics.js';
+import { createDefaultManagerState } from '../world/generator.js';
+import {
+  applyMonthlyFinanceManagerCheck,
+  scoreMatchForManager,
+} from './manager-performance.js';
+import { resolveEligibleMatchTactic } from './standings.js';
 
-export type DayTickStopReason = 'USER_MATCH' | 'MANDATORY_INBOX' | 'SEASON_COMPLETE' | 'NONE';
+export type DayTickStopReason =
+  | 'USER_MATCH'
+  | 'MANDATORY_INBOX'
+  | 'DEADLINE_DAY'
+  | 'SACKED'
+  | 'SEASON_COMPLETE'
+  | 'NONE';
 
 export interface DayTickResult {
   world: WorldSnapshot;
@@ -37,6 +62,91 @@ function addUtcDaysIso(isoDate: string, days: number): string {
   const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
   dt.setUTCDate(dt.getUTCDate() + days);
   return dt.toISOString().slice(0, 10);
+}
+
+function hashString32(text: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function getClubNationCode(world: WorldSnapshot, club: Club | undefined): string {
+  if (!club) return 'ENG';
+  const nation = world.nations.find((n) => n.id === club.nationId);
+  if (nation?.code) return nation.code;
+  const cleaned = club.nationId.replace(/^nation-/i, '').toUpperCase();
+  return cleaned.length === 3 ? cleaned : 'ENG';
+}
+
+function cloneTacticsMap(tactics: Record<string, Tactic>): Record<string, Tactic> {
+  const cloned: Record<string, Tactic> = {};
+  for (const [clubId, tac] of Object.entries(tactics)) {
+    cloned[clubId] = {
+      ...tac,
+      slots: tac.slots.map((s) => ({ ...s })),
+      benchIds: [...tac.benchIds],
+      instructions: { ...tac.instructions },
+    };
+  }
+  return cloned;
+}
+
+function cloneMilestone2State(world: WorldSnapshot): Pick<
+  WorldSnapshot,
+  | 'transferOffers'
+  | 'contractNegotiations'
+  | 'activeLoans'
+  | 'pendingTransfers'
+  | 'installmentSchedules'
+  | 'transferClauses'
+  | 'transferHistory'
+  | 'shortlist'
+  | 'financeLedger'
+  | 'boardExpectations'
+  | 'managerState'
+> {
+  return {
+    transferOffers: (world.transferOffers ?? []).map((o) => ({
+      ...o,
+      installments: o.installments ? { ...o.installments } : null,
+      bonuses: { ...o.bonuses },
+      negotiationLog: o.negotiationLog.map((e) => ({ ...e })),
+    })),
+    contractNegotiations: (world.contractNegotiations ?? []).map((n) => ({
+      ...n,
+      currentDemand: { ...n.currentDemand },
+      lastOffer: n.lastOffer ? { ...n.lastOffer } : null,
+      negotiationLog: n.negotiationLog.map((e) => ({ ...e })),
+    })),
+    activeLoans: (world.activeLoans ?? []).map((l) => ({
+      ...l,
+      preAgreedContract: l.preAgreedContract ? { ...l.preAgreedContract } : null,
+    })),
+    pendingTransfers: (world.pendingTransfers ?? []).map((pt) => ({
+      ...pt,
+      bonuses: { ...pt.bonuses },
+      contractTerms: pt.contractTerms ? { ...pt.contractTerms } : null,
+      loanTerms: pt.loanTerms ? { ...pt.loanTerms } : null,
+    })),
+    installmentSchedules: (world.installmentSchedules ?? []).map((s) => ({ ...s })),
+    transferClauses: (world.transferClauses ?? []).map((c) => ({ ...c })),
+    transferHistory: [...(world.transferHistory ?? [])],
+    shortlist: [...(world.shortlist ?? [])],
+    financeLedger: [...(world.financeLedger ?? [])],
+    boardExpectations: (world.boardExpectations ?? []).map((e) => ({ ...e })),
+    managerState: world.managerState
+      ? {
+          ...world.managerState,
+          careerRecord: { ...world.managerState.careerRecord },
+          ultimatum: world.managerState.ultimatum
+            ? { ...world.managerState.ultimatum }
+            : null,
+        }
+      : createDefaultManagerState(),
+  };
 }
 
 function applyMatchReportEffects(
@@ -153,9 +263,35 @@ function applyMatchReportEffects(
   }
 }
 
+function mergeInboxMessages(
+  world: WorldSnapshot,
+  incoming: InboxMessage[],
+  collector: InboxMessage[],
+): void {
+  if (incoming.length === 0) return;
+  const worldIds = new Set(world.inbox.map((m) => m.id));
+  const collectorIds = new Set(collector.map((m) => m.id));
+  const toPrepend: InboxMessage[] = [];
+
+  for (const msg of incoming) {
+    if (!collectorIds.has(msg.id)) {
+      collectorIds.add(msg.id);
+      collector.push(msg);
+    }
+    if (!worldIds.has(msg.id)) {
+      worldIds.add(msg.id);
+      toPrepend.push(msg);
+    }
+  }
+  if (toPrepend.length > 0) {
+    world.inbox = [...toPrepend, ...world.inbox];
+  }
+}
+
 /**
  * Pure helper applying a completed MatchReport (e.g. from LiveMatchSession) onto a WorldSnapshot,
- * updating fixture scoreline, matchReports, player condition/fatigue/stats/form/morale/injuries, and inbox alerts.
+ * updating fixture scoreline, matchReports, player condition/fatigue/stats/form/morale/injuries,
+ * matchday revenue/bonuses/clauses, manager performance scoring, and inbox alerts.
  */
 export function applyMatchReportToWorld(
   world: WorldSnapshot,
@@ -165,7 +301,12 @@ export function applyMatchReportToWorld(
 ): { world: WorldSnapshot; newInboxItems: InboxMessage[] } {
   const clubMap = new Map<string, Club>();
   for (const c of world.clubs) {
-    clubMap.set(c.id, { ...c, facilities: { ...c.facilities }, staffSummary: { ...c.staffSummary } });
+    clubMap.set(c.id, {
+      ...c,
+      facilities: { ...c.facilities },
+      staffSummary: { ...c.staffSummary },
+      rivalClubIds: c.rivalClubIds ? [...c.rivalClubIds] : undefined,
+    });
   }
 
   const playerMap = new Map<string, Player>();
@@ -175,6 +316,7 @@ export function applyMatchReportToWorld(
       ...p,
       seasonStats: { ...p.seasonStats },
       recentRatings: p.recentRatings ? [...p.recentRatings] : [],
+      loanInfo: p.loanInfo ? { ...p.loanInfo } : p.loanInfo,
     };
     playerMap.set(copy.id, copy);
     const list = squadByClub.get(copy.clubId) ?? [];
@@ -186,16 +328,39 @@ export function applyMatchReportToWorld(
   let targetFixture: Fixture | null = null;
   const fixtures = world.fixtures.map((f) => {
     if (f.id !== fixtureId) return f;
+    const homeClub = clubMap.get(f.homeClubId);
+    const fallbackAttendance = homeClub
+      ? Math.round(
+          homeClub.stadiumCapacity *
+            clamp(0.68 + (homeClub.reputation - 4000) / 14000, 0.52, 0.99),
+        )
+      : undefined;
     targetFixture = {
       ...f,
       status: 'PLAYED',
       homeGoals: report.homeGoals,
       awayGoals: report.awayGoals,
+      attendance: f.attendance ?? fallbackAttendance,
     };
     return targetFixture;
   });
 
+  const m2State = cloneMilestone2State(world);
+  const nextWorld: WorldSnapshot = {
+    ...world,
+    ...m2State,
+    clubs: Array.from(clubMap.values()),
+    players: Array.from(playerMap.values()),
+    fixtures,
+    matchReports: {
+      ...(world.matchReports ?? {}),
+      [fixtureId]: report,
+    },
+    inbox: world.inbox.map((m) => ({ ...m })),
+  };
+
   if (targetFixture) {
+    const matchInbox: InboxMessage[] = [];
     applyMatchReportEffects(
       playerMap,
       clubMap,
@@ -204,39 +369,52 @@ export function applyMatchReportToWorld(
       report,
       world.currentDate,
       userClubId,
-      newInboxItems,
+      matchInbox,
     );
+    mergeInboxMessages(nextWorld, matchInbox, newInboxItems);
+
+    recordMatchdayFinancesAndBonuses(nextWorld, targetFixture, report);
+
+    const scoreRng = createRng((world.seed ^ hashString32(fixtureId)) >>> 0);
+    const mgrRes = scoreMatchForManager(nextWorld, targetFixture, report, userClubId, scoreRng);
+    mergeInboxMessages(nextWorld, mgrRes.inboxItems, newInboxItems);
   }
 
   return {
-    world: {
-      ...world,
-      clubs: Array.from(clubMap.values()),
-      players: Array.from(playerMap.values()),
-      fixtures,
-      matchReports: {
-        ...(world.matchReports ?? {}),
-        [fixtureId]: report,
-      },
-      inbox: [...newInboxItems, ...world.inbox],
-    },
+    world: nextWorld,
     newInboxItems,
   };
 }
 
 /**
  * Advances the career world by one UTC calendar day:
+ * - Immediately stops with `SACKED` if `managerState.status === 'SACKED'`.
  * - Recovers player condition/fatigue and ticks down injuries scaled by club medical staff + facilities.
- * - Resolves non-user fixtures scheduled on that day via `resolveBackgroundMatch`.
- * - Updates player season stats, recent form, morale, fatigue, suspensions, and injuries.
- * - Generates inbox notifications and returns a clean `stopReason`.
+ * - Settles pending transfers due today, expires stale transfer offers & contract negotiations.
+ * - On the 1st of the month, runs monthly finance ledger + FFP manager check.
+ * - Runs AI transfer market simulation + shortlist/contract-expiry/loan-option alerts.
+ * - Resolves non-user fixtures scheduled up to `nextDate`, recording matchday finances & manager scores.
+ * - Detects Deadline Day for the user's nation and returns a clean `stopReason`.
  */
 export function advanceOneDay(
   world: WorldSnapshot,
   userClubId: string,
   rng: SeededRng,
 ): DayTickResult {
+  if (world.managerState?.status === 'SACKED') {
+    return {
+      world,
+      resolvedFixtures: [],
+      newInboxItems: [],
+      stopReason: 'SACKED',
+    };
+  }
+
   const nextDate = addUtcDaysIso(world.currentDate, 1);
+  const rehabRng = rng.fork(101);
+  const matchRng = rng.fork(202);
+  const managerRng = rng.fork(303);
+  const marketRng = rng.fork(404);
 
   const clubMap = new Map<string, Club>();
   for (const c of world.clubs) {
@@ -249,9 +427,9 @@ export function advanceOneDay(
   }
 
   const newInboxItems: InboxMessage[] = [];
+  const recoveryInbox: InboxMessage[] = [];
   const players: Player[] = [];
   const playerMap = new Map<string, Player>();
-  const squadByClub = new Map<string, Player[]>();
 
   // 1. Daily recovery & injury rehab countdown scaled by club medical staff + facilities
   for (const rawPlayer of world.players) {
@@ -259,6 +437,7 @@ export function advanceOneDay(
       ...rawPlayer,
       seasonStats: { ...rawPlayer.seasonStats },
       recentRatings: rawPlayer.recentRatings ? [...rawPlayer.recentRatings] : [],
+      loanInfo: rawPlayer.loanInfo ? { ...rawPlayer.loanInfo } : rawPlayer.loanInfo,
     };
     const club = clubMap.get(p.clubId);
     const medFac = club ? clamp(club.facilities.medical, 1, 20) : 10;
@@ -274,7 +453,7 @@ export function advanceOneDay(
       let rehabTick = 1;
       if (p.injuryDaysRemaining >= 3 && medicalComposite >= 13.5) {
         const bonusChance = clamp((medicalComposite - 13) * 0.06, 0, 0.42);
-        if (rng.next() < bonusChance) {
+        if (rehabRng.next() < bonusChance) {
           rehabTick += 1;
         }
       }
@@ -287,7 +466,7 @@ export function advanceOneDay(
         p.sharpness = clamp(round1(p.sharpness - 4), 42, 100);
 
         if (p.clubId === userClubId) {
-          newInboxItems.push({
+          recoveryInbox.push({
             id: `inbox-recovered-${nextDate}-${p.id}`,
             date: nextDate,
             category: 'INJURY',
@@ -327,15 +506,82 @@ export function advanceOneDay(
 
     players.push(p);
     playerMap.set(p.id, p);
+  }
+
+  const m2State = cloneMilestone2State(world);
+  const nextMatchReports: Record<string, MatchReport> = { ...(world.matchReports ?? {}) };
+  const nextWorld: WorldSnapshot = {
+    ...world,
+    ...m2State,
+    currentDate: nextDate,
+    clubs: Array.from(clubMap.values()),
+    players,
+    tactics: cloneTacticsMap(world.tactics),
+    fixtures: world.fixtures,
+    matchReports: nextMatchReports,
+    inbox: world.inbox.map((m) => ({ ...m })),
+  };
+
+  mergeInboxMessages(nextWorld, recoveryInbox, newInboxItems);
+
+  // 2. Settle due pending transfers for nextDate
+  const settledPending = settlePendingTransfersForDate(nextWorld, nextDate);
+  mergeInboxMessages(nextWorld, settledPending.inboxItems, newInboxItems);
+
+  // 3. Expire stale transfer offers past expiresDate & clear mandatoryAction so user never soft-locks
+  const expiredOfferIds = new Set<string>();
+  for (const offer of nextWorld.transferOffers ?? []) {
+    if (
+      (offer.status === 'NEGOTIATING' || offer.status === 'COUNTERED') &&
+      offer.expiresDate < nextDate
+    ) {
+      offer.status = 'EXPIRED';
+      expiredOfferIds.add(offer.id);
+    }
+  }
+  if (expiredOfferIds.size > 0) {
+    for (const msg of nextWorld.inbox) {
+      if (msg.relatedOfferId && expiredOfferIds.has(msg.relatedOfferId) && msg.mandatoryAction) {
+        msg.mandatoryAction = false;
+      }
+    }
+  }
+  for (const neg of nextWorld.contractNegotiations ?? []) {
+    if (
+      (neg.status === 'OPEN' || neg.status === 'COUNTERED') &&
+      diffIsoDays(neg.createdDate, nextDate) > 14
+    ) {
+      neg.status = 'EXPIRED';
+    }
+  }
+
+  // 4. Monthly financial tick + FFP manager check on 1st of month
+  if (nextDate.endsWith('-01')) {
+    processMonthlyFinances(nextWorld, nextDate);
+    const finCheck = applyMonthlyFinanceManagerCheck(nextWorld, userClubId, nextDate);
+    mergeInboxMessages(nextWorld, finCheck.inboxItems, newInboxItems);
+  }
+
+  // 5. AI Transfer Market daily tick
+  const aiMarketRes = tickAiTransferMarket(nextWorld, userClubId, marketRng);
+  mergeInboxMessages(nextWorld, aiMarketRes.inboxItems, newInboxItems);
+
+  // 6. Shortlist swoop, Jan 1 contract expiry summary & May loan buy-option alerts
+  const alertItems = checkShortlistAndExpiryAlerts(nextWorld, userClubId, nextDate);
+  mergeInboxMessages(nextWorld, alertItems, newInboxItems);
+
+  // Rebuild squadByClub after any transfers/loans settled today before resolving matches
+  const squadByClub = new Map<string, Player[]>();
+  for (const p of nextWorld.players) {
     const list = squadByClub.get(p.clubId) ?? [];
     list.push(p);
     squadByClub.set(p.clubId, list);
   }
 
-  // 2. Partition scheduled fixtures up to nextDate
+  // 7. Partition & resolve non-user fixtures scheduled up to nextDate
   let userFixtureToday: Fixture | null = null;
   const resolvedFixtures: Fixture[] = [];
-  const nextMatchReports: Record<string, MatchReport> = { ...(world.matchReports ?? {}) };
+  const pendingPostMatchTasks: Array<{ fixture: Fixture; report: MatchReport }> = [];
 
   const fixtures = world.fixtures.map((rawFix) => {
     if (rawFix.status !== 'SCHEDULED' || rawFix.date > nextDate) {
@@ -356,10 +602,10 @@ export function advanceOneDay(
 
     const homeSquad = squadByClub.get(homeClub.id) ?? [];
     const awaySquad = squadByClub.get(awayClub.id) ?? [];
-    const homeTactic = resolveEligibleMatchTactic(homeClub, homeSquad, world.tactics);
-    const awayTactic = resolveEligibleMatchTactic(awayClub, awaySquad, world.tactics);
+    const homeTactic = resolveEligibleMatchTactic(homeClub, homeSquad, nextWorld.tactics);
+    const awayTactic = resolveEligibleMatchTactic(awayClub, awaySquad, nextWorld.tactics);
 
-    const matchSeed = rng.int(1, 0x7fffffff);
+    const matchSeed = matchRng.int(1, 0x7fffffff);
     const report = resolveBackgroundMatch({
       fixtureId: rawFix.id,
       seed: matchSeed,
@@ -377,12 +623,16 @@ export function advanceOneDay(
       status: 'PLAYED',
       homeGoals: report.homeGoals,
       awayGoals: report.awayGoals,
-      attendance: Math.round(homeClub.stadiumCapacity * clamp(0.68 + (homeClub.reputation - 4000) / 14000, 0.52, 0.99)),
+      attendance: Math.round(
+        homeClub.stadiumCapacity *
+          clamp(0.68 + (homeClub.reputation - 4000) / 14000, 0.52, 0.99),
+      ),
     };
 
     nextMatchReports[updatedFixture.id] = report;
     resolvedFixtures.push(updatedFixture);
 
+    const matchInbox: InboxMessage[] = [];
     applyMatchReportEffects(
       playerMap,
       clubMap,
@@ -391,67 +641,107 @@ export function advanceOneDay(
       report,
       nextDate,
       userClubId,
-      newInboxItems,
+      matchInbox,
     );
+    mergeInboxMessages(nextWorld, matchInbox, newInboxItems);
+    pendingPostMatchTasks.push({ fixture: updatedFixture, report });
 
     return updatedFixture;
   });
 
-  // 3. Determine stopReason & user matchday / season-end inbox alerts
-  const existingInboxIds = new Set(world.inbox.map((m) => m.id));
-  const allInboxBeforeCheck = [...newInboxItems, ...world.inbox];
+  nextWorld.fixtures = fixtures;
 
+  // Record matchday finances, bonuses, clauses, and manager scoring with updated fixtures table
+  for (const { fixture, report } of pendingPostMatchTasks) {
+    recordMatchdayFinancesAndBonuses(nextWorld, fixture, report);
+    const mgrRes = scoreMatchForManager(nextWorld, fixture, report, userClubId, managerRng);
+    mergeInboxMessages(nextWorld, mgrRes.inboxItems, newInboxItems);
+  }
+
+  // 8. Check Transfer Deadline Day for user's nation
+  const userClub = clubMap.get(userClubId);
+  const userNationCode = getClubNationCode(nextWorld, userClub);
+  const userWindowStatus = getTransferWindowStatus(
+    userNationCode,
+    nextDate,
+    nextWorld.seasonYear,
+  );
+  const isUserDeadlineDay = userWindowStatus.isDeadlineDay;
+
+  if (isUserDeadlineDay) {
+    const windowLabel = userWindowStatus.windowName === 'SUMMER' ? 'Summer' : 'Winter';
+    const deadlineMsg: InboxMessage = {
+      id: `inbox-deadline-${nextDate}-${userNationCode}`,
+      date: nextDate,
+      category: 'TRANSFER',
+      subject: `Transfer Deadline Day (${windowLabel} Window)`,
+      body: `Today (${nextDate}) is the final day of the ${windowLabel} transfer window in ${userNationCode}. Complete any last-minute permanent signings or loans before continuing past the deadline.`,
+      sender: 'Director of Football',
+      read: false,
+      mandatoryAction: false,
+      relatedClubId: userClubId,
+    };
+    mergeInboxMessages(nextWorld, [deadlineMsg], newInboxItems);
+  }
+
+  // 9. Determine stopReason & matchday / season-complete inbox alerts
   let stopReason: DayTickStopReason = 'NONE';
-  if (userFixtureToday !== null) {
+  if (nextWorld.managerState?.status === 'SACKED') {
+    stopReason = 'SACKED';
+  } else if (userFixtureToday !== null) {
     const uFix = userFixtureToday as Fixture;
     const previewId = `inbox-preview-${uFix.id}`;
-    if (!existingInboxIds.has(previewId)) {
-      const home = clubMap.get(uFix.homeClubId);
-      const away = clubMap.get(uFix.awayClubId);
-      const userSquad = squadByClub.get(userClubId) ?? [];
-      const unavailable = userSquad.filter((p) => p.injuryDaysRemaining > 0 || p.suspendedMatches > 0).length;
-      newInboxItems.push({
-        id: previewId,
-        date: nextDate,
-        category: 'MATCH',
-        subject: `Matchday: ${home?.name ?? uFix.homeClubId} vs ${away?.name ?? uFix.awayClubId}`,
-        body: `Your fixture against ${uFix.homeClubId === userClubId ? (away?.name ?? 'opponent') : (home?.name ?? 'opponent')} kicks off today (${uFix.homeClubId === userClubId ? 'Home' : 'Away'}). ${unavailable} squad member(s) are currently unavailable.`,
-        sender: 'Assistant Manager',
-        read: false,
-        relatedFixtureId: uFix.id,
-        relatedClubId: userClubId,
-      });
-    }
+    const home = clubMap.get(uFix.homeClubId);
+    const away = clubMap.get(uFix.awayClubId);
+    const userSquad = squadByClub.get(userClubId) ?? [];
+    const unavailable = userSquad.filter(
+      (p) => p.injuryDaysRemaining > 0 || p.suspendedMatches > 0,
+    ).length;
+    mergeInboxMessages(
+      nextWorld,
+      [
+        {
+          id: previewId,
+          date: nextDate,
+          category: 'MATCH',
+          subject: `Matchday: ${home?.name ?? uFix.homeClubId} vs ${away?.name ?? uFix.awayClubId}`,
+          body: `Your fixture against ${uFix.homeClubId === userClubId ? (away?.name ?? 'opponent') : (home?.name ?? 'opponent')} kicks off today (${uFix.homeClubId === userClubId ? 'Home' : 'Away'}). ${unavailable} squad member(s) are currently unavailable.`,
+          sender: 'Assistant Manager',
+          read: false,
+          relatedFixtureId: uFix.id,
+          relatedClubId: userClubId,
+        },
+      ],
+      newInboxItems,
+    );
     stopReason = 'USER_MATCH';
   } else if (fixtures.length > 0 && fixtures.every((f) => f.status === 'PLAYED')) {
     const endId = `inbox-season-complete-${world.seasonYear}`;
-    if (!existingInboxIds.has(endId)) {
-      newInboxItems.push({
-        id: endId,
-        date: nextDate,
-        category: 'LEAGUE',
-        subject: `${world.seasonYear}/${String(world.seasonYear + 1).slice(-2)} Season Complete`,
-        body: 'All league fixtures have concluded. Review final standings and proceed to the end-of-season rollover.',
-        sender: 'League Competitions Committee',
-        read: false,
-        mandatoryAction: true,
-      });
-    }
+    mergeInboxMessages(
+      nextWorld,
+      [
+        {
+          id: endId,
+          date: nextDate,
+          category: 'LEAGUE',
+          subject: `${world.seasonYear}/${String(world.seasonYear + 1).slice(-2)} Season Complete`,
+          body: 'All league fixtures have concluded. Review final standings and proceed to the end-of-season rollover.',
+          sender: 'League Competitions Committee',
+          read: false,
+          mandatoryAction: true,
+        },
+      ],
+      newInboxItems,
+    );
     stopReason = 'SEASON_COMPLETE';
-  } else if (allInboxBeforeCheck.some((m) => !m.read && m.mandatoryAction)) {
+  } else if (isUserDeadlineDay) {
+    stopReason = 'DEADLINE_DAY';
+  } else if (nextWorld.inbox.some((m) => !m.read && m.mandatoryAction)) {
     stopReason = 'MANDATORY_INBOX';
   }
 
   return {
-    world: {
-      ...world,
-      currentDate: nextDate,
-      clubs: Array.from(clubMap.values()),
-      players,
-      fixtures,
-      matchReports: nextMatchReports,
-      inbox: [...newInboxItems, ...world.inbox],
-    },
+    world: nextWorld,
     resolvedFixtures,
     newInboxItems,
     stopReason,

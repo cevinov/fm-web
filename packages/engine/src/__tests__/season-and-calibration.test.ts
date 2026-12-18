@@ -265,7 +265,7 @@ describe('AI Match Resolver Calibration & Season Promotion/Relegation', () => {
 
     const rolled = rolloverSeason(world, createRng(99));
     expect(rolled.world.seasonYear).toBe(2026);
-    expect(rolled.world.currentDate).toBe('2026-08-01');
+    expect(rolled.world.currentDate).toBe('2026-07-01');
     for (const id of relegatedIds) {
       expect(rolled.world.clubs.find((c) => c.id === id)!.leagueId).toBe(engT2.id);
     }
