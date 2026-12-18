@@ -26,6 +26,7 @@ Because FM-Web is played single-player across multiple devices (laptop, tablet, 
 - **Free Agents & Bosman Pre-Contracts:** Dedicated Free Agent pool (`clubId: 'free-agent'`) signable year-round, plus Bosman pre-contracts for players in the final 6 months of their contract (arriving July 1 with $0 transfer fee).
 - **Realistic AI Transfer Market:** AI clubs across all 10 playable divisions + outer-world clubs identify positional needs, bid/loan/sign free agents during windows, and respect budgets and minimum squad depth.
 - **Club Finances, Budget Slider & Unified FFP:** Live Transfer ↔ Wage budget slider, monthly/season P&L ledger (gate receipts, TV/broadcast, sponsorship, player/staff wages, transfer fees, installments, loan fees), and a unified FFP sustainability status (`COMPLIANT` / `AT_RISK` / `EMBARGO`).
+- **Manager Performance Scoring & Board Sacking Risk (User Addition):** AI scoring of manager performance (`0–100` score + letter grade `A+`–`F` and `boardConfidence`) updated after every match and monthly finance check; repeated losing streaks apply escalating penalties, trigger board warnings/ultimatums, and raise the probability of being sacked (with an immediate option to take over another club in the same career save or restore a checkpoint).
 - **Seamless Save Compatibility:** Existing Milestone 1 `.db` saves auto-migrate cleanly on open with zero data loss.
 
 ### Non-Goals (Deferred to Milestones 3–5)
@@ -199,9 +200,39 @@ Runs inside `advanceDay` (pure engine, seeded PRNG) whenever any of the 5 nation
     - `AT_RISK` (amber) — warning banner on Finances & Transfers screens ("Projected to breach FFP by $X — sell players or trim wages before season end").
     - `EMBARGO` (red) — active when current-season net loss exceeds threshold AND `balanceUsd < 0`; blocks **new cash transfer bids & paid loans**, while permitting **player sales, `$0` free-agent signings, `$0`-fee loans, and own-squad contract renewals** within `wageBudgetWeeklyUsd`. Previously agreed `pending_transfers` still complete as scheduled.
 
-### 5.8 Persistence & Backward-Compatible SQLite Schema
+### 5.8 Manager Performance Scoring, Losing-Streak Pressure & Board Sacking (User Addition)
 
-All existing Milestone 1 tables remain untouched. `SAVE_DDL` adds idempotent `CREATE TABLE IF NOT EXISTS` tables + safe column additions for `transfer_offers` and `inbox_messages`:
+Evaluated purely inside `packages/engine` after every played league match (both live WebSocket matches and background AI matches) and on monthly finance checks, persisting cleanly via `clubs.board_confidence`, the existing `board_expectations` table, and a lightweight `manager_state_json` column on `meta_state`:
+
+- **Manager Performance Score (`0–100`) & Board Confidence (`0–100`):**
+  - **Club Expectation Anchor:** Each club receives a season league-position target derived from its squad reputation rank within its league (e.g., Title Challenge / Top 4 for elite clubs, Mid-Table for mid-tier clubs, Avoid Relegation for newly promoted clubs), persisted in `board_expectations`.
+  - **Per-Match AI Scoring:** After each match, the engine scores the result against opponent strength (reputation delta + home/away venue):
+    - Beating a stronger or equal rival boosts score (`+3` to `+6`); unexpected home losses to weaker sides hurt more (`-4` to `-7`).
+    - **Escalating Losing-Streak Penalty:** Tracks consecutive league defeats (`lossStreak`):
+      - 2 losses in a row: `-2` extra penalty
+      - 3 losses in a row: `-5` extra penalty
+      - 4 losses in a row: `-9` extra penalty
+      - 5+ losses in a row: `-13` extra penalty per additional defeat
+    - **League Position & Finance Modifiers:** Sitting significantly below the board's target position after matchday 6 adds gentle ongoing pressure; FFP `EMBARGO` applies a `-6` monthly confidence hit.
+    - Wins reset `lossStreak` to `0`, increment `winStreak`, and rebuild confidence smoothly.
+  - **Performance Bands & Letter Grade (`A+` to `F`):**
+    - `75–100` (`A` / `A+`): **Untouchable / Delighted**
+    - `55–74` (`B`): **Satisfied / Secure**
+    - `40–54` (`C`): **Under Scrutiny**
+    - `25–39` (`D`): **In Danger** — Board sends a formal `BOARD` Inbox warning (`mandatoryAction: false`); dropping below `30` issues a **3-match Board Ultimatum** (e.g., *"Collect at least 4 points from your next 3 league matches or face dismissal"*).
+    - `0–24` (`F`): **Sacking Danger Zone** — Every additional defeat (especially on a `3+` losing streak) rolls a seeded deterministic sacking probability that rises steeply as `boardConfidence` falls (e.g., `20%` at confidence 24 → `55%` at 15 → `100%` at `≤ 10` or upon failing an active ultimatum).
+- **AI Managers Too:** AI clubs track `boardConfidence` and `lossStreak` via the same pure scorer; when an AI club sacks its manager, a `NEWS` headline posts to the Inbox and the AI club resets confidence with a slight "new manager bounce" in morale.
+- **When the User Is Sacked:**
+  - Sets `managerState.status = 'SACKED'` with summary stats (record, final grade, reason) and opens a **Sacked by the Board** overlay with two clean recovery paths so the career save is never dead-ended:
+    1. **Take Over Another Club** in the same save world (shows clubs currently looking for a manager / under pressure across the 10 divisions, switching `userClubId` and resetting `boardConfidence` to a fresh `65`).
+    2. **Load a Checkpoint / Start a New Career.**
+  - *(Milestone 4 later expands this into full Job Applications, Board Interviews, and Staff-to-Board Negotiations.)*
+
+### 5.9 Persistence & Backward-Compatible SQLite Schema
+
+All existing Milestone 1 tables remain untouched. `SAVE_DDL` adds idempotent `CREATE TABLE IF NOT EXISTS` tables + safe column additions for `meta_state`, `transfer_offers`, and `inbox_messages`:
+- **`meta_state`** *(existing table, extended safely via `ALTER TABLE` if column missing)*: add `manager_state_json TEXT` (stores `performanceScore`, `grade`, `lossStreak`, `winStreak`, `ultimatum`, `status: 'ACTIVE' | 'SACKED'`, `sackReason`, `careerRecord`).
+- **`board_expectations`** *(existing Milestone 1 forward-ready table)*: populated on career creation & July 1 rollover with each club's league-position target and updated with live `boardConfidence` & status (`ON_TRACK` / `AT_RISK` / `FAILED`).
 - **`inbox_messages`** *(existing table, extended safely via `ALTER TABLE` if column missing)*: add `related_offer_id TEXT` (for inline Accept/Negotiate/Reject buttons on incoming bids).
 - **`transfer_offers`** *(existing table, extended safely via `ALTER TABLE` if columns missing)*: add `monthly_loan_fee_usd`, `loan_end_date`, `round`, `patience`, `last_actor`, `negotiation_log_json`, `asking_price_usd`.
 - **`contract_negotiations`**: `id`, `player_id`, `club_id`, `linked_offer_id`, `negotiation_type` (`'TRANSFER' | 'FREE_AGENT' | 'BOSMAN' | 'RENEWAL'`), `status`, `round`, `patience`, `current_demand_json`, `last_offer_json`, `negotiation_log_json`, `created_date`, `updated_at`.
@@ -214,7 +245,7 @@ All existing Milestone 1 tables remain untouched. `SAVE_DDL` adds idempotent `CR
 
 `WorldSnapshot` adds optional fields (`transferOffers?`, `contractNegotiations?`, `activeLoans?`, `pendingTransfers?`, `installmentSchedules?`, `transferClauses?`, `transferHistory?`, `financeLedger?`) so every Milestone 1 test and save remains 100% valid with empty defaults.
 
-### 5.9 API & Frontend UX
+### 5.10 API & Frontend UX
 
 **New REST Endpoints (`apps/server/src/routes/transfers.ts` & `finances.ts`):**
 - `GET /api/saves/:saveId/transfers/search` — paginated/filtered player search across all clubs + Free Agents (position, age range, max value, contract expiring ≤ 6m, listed/free-agent filter, text query, sort).
@@ -226,15 +257,17 @@ All existing Milestone 1 tables remain untouched. `SAVE_DDL` adds idempotent `CR
 - `POST /api/saves/:saveId/contracts/start` — open Agent Contract Room (from accepted offer, Free Agent, Bosman, or own-squad renewal) → returns agent's opening demand & patience.
 - `POST /api/saves/:saveId/contracts/:negotiationId/offer` — submit live contract offer → returns agent's immediate counter, walk-away, or signed completion.
 - `POST /api/saves/:saveId/contracts/:negotiationId/withdraw` — walk away from contract talks.
-- `GET /api/saves/:saveId/finances` — balance, budgets, weekly wage spend vs cap, monthly/season P&L breakdown by category, upcoming installment obligations, and FFP compliance summary.
+- `GET /api/saves/:saveId/finances` — balance, budgets, weekly wage spend vs cap, monthly/season P&L breakdown by category, upcoming installment obligations, FFP compliance summary, and **Board & Manager Performance** (`performanceScore`, `grade`, `boardConfidence`, `lossStreak`, `boardTarget`, active ultimatum).
 - `PUT /api/saves/:saveId/finances/budget-split` — live Transfer ↔ Wage budget slider update.
+- `POST /api/saves/:saveId/manager/take-job` — switch `userClubId` to an available club after being sacked (validating `managerState.status === 'SACKED'` and club eligibility).
 
 **Frontend Pages & Integration (`apps/web`):**
-- **Sidebar:** Enable **Transfers** (with live badge count for incoming AI offers / active contract talks) and **Finances** navigation items.
+- **Sidebar & Top Bar:** Enable **Transfers** (with live badge count for incoming AI offers / active contract talks) and **Finances** navigation items; display a compact live **Manager Grade / Board Confidence** indicator in the top header (turns amber/red during losing streaks or an active Board Ultimatum).
 - **`TransfersPage.tsx`:** 4 clean tabs (`Player Search` | `Active Deals & Loans` | `Squad Status` | `Transfer History`), plus Transfer Window status bar and **Deadline Day** alert strip.
 - **`TransferNegotiationModal.tsx` & `ContractNegotiationModal.tsx`:** High-density FM negotiation rooms with live club/agent patience meter, round-by-round transcript, structured fee/clause/wage sliders & inputs, immediate FFP/budget warnings, and direct "Proceed to Contract Talks" handoff on accepted bids.
 - **`PlayerProfilePage.tsx`:** Add direct action buttons — *Make Transfer/Loan Offer* (other clubs), *Approach to Sign* (Free Agents & Bosman ≤ 6m), and *Offer New Contract* / *Transfer Status* (own players).
-- **`FinancesPage.tsx`:** Top KPI cards (Balance, Transfer Budget, Wage Spend vs Budget, FFP Status), interactive **Transfer ↔ Wage Budget Slider**, monthly/season Income vs Expense table, and active installment obligations list.
+- **`FinancesPage.tsx`:** Top KPI cards (Balance, Transfer Budget, Wage Spend vs Budget, FFP Status), **Board & Manager Performance** panel (score, grade, expectation vs current position, losing-streak / ultimatum status), interactive **Transfer ↔ Wage Budget Slider**, monthly/season Income vs Expense table, and active installment obligations list.
+- **`SackedModal.tsx`:** Shown if the Board dismisses the manager — displays final performance grade & career record and lets the user immediately take over an available club in the same save or return to Save Manager.
 
 ---
 
