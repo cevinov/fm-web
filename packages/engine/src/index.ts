@@ -78,7 +78,12 @@ export type {
   NationPyramidConfig,
   OuterWorldClubTemplate,
 } from './world/pyramids.js';
-export { generateStarterWorld } from './world/generator.js';
+export {
+  generateStarterWorld,
+  generateFreeAgentPool,
+  createInitialBoardExpectations,
+  createDefaultManagerState,
+} from './world/generator.js';
 export { getFifaBreakRanges, scheduleLeagueFixtures } from './world/scheduler.js';
 export type { FifaBreakRange } from './world/scheduler.js';
 
@@ -138,3 +143,48 @@ export type {
 } from './season/standings.js';
 export { advanceOneDay, applyMatchReportToWorld } from './season/day-tick.js';
 export type { DayTickStopReason, DayTickResult } from './season/day-tick.js';
+
+export { FREE_AGENT_CLUB_ID } from './types/transfers.js';
+export type {
+  TransferStatus,
+  PlayerLoanInfo,
+  TransferOfferType,
+  TransferOfferStatus,
+  TransferInstallmentTerms,
+  TransferBonusTerms,
+  NegotiationLogEntry,
+  TransferOffer,
+  ContractNegotiationType,
+  ContractNegotiationStatus,
+  ContractTermsProposal,
+  ContractNegotiation,
+  ActiveLoan,
+  PendingTransferLoanTerms,
+  PendingTransfer,
+  InstallmentSchedule,
+  TransferClause,
+  TransferHistoryType,
+  TransferHistoryEntry,
+  ShortlistEntry,
+  FinanceCategory,
+  FinanceLedgerEntry,
+  FfpStatus,
+  FfpSummary,
+  ManagerGrade,
+  BoardUltimatum,
+  ManagerCareerRecord,
+  ManagerPerformanceState,
+  BoardExpectationStatus,
+  BoardExpectation,
+  TransferWindowName,
+  TransferWindowStatus,
+} from './types/transfers.js';
+
+export {
+  diffIsoDays,
+  getTransferWindowStatus,
+  isWindowOpenForNation,
+  getNextWindowOpenDate,
+  isDeadlineDayForNation,
+  isBosmanEligible,
+} from './transfers/windows.js';

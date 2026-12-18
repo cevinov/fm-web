@@ -453,10 +453,10 @@ describe('Live Match WebSocket Host & Static SPA Hosting', () => {
       });
       const { saveId } = created.json();
 
-      // Advance via /continue until hitting USER_MATCH
+      // Advance via /continue until hitting USER_MATCH (46 days from July 1 to Aug 16 = ~7 continue calls)
       let matchdayFixtureId: string | null = null;
       let matchdayDate: string | null = null;
-      for (let step = 0; step < 6; step++) {
+      for (let step = 0; step < 10; step++) {
         const contRes = await app.inject({
           method: 'POST',
           url: `/api/saves/${saveId}/continue`,
