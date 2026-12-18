@@ -40,6 +40,7 @@ interface SimPlayerState {
   initialCondition: number;
   condition: number;
   onPitch: boolean;
+  injured: boolean;
   minutes: number;
   goals: number;
   assists: number;
@@ -312,6 +313,7 @@ function createSimPlayer(
     initialCondition: clamp(player.condition, 10, 100),
     condition: clamp(player.condition, 10, 100),
     onPitch: true,
+    injured: false,
     minutes: 0,
     goals: 0,
     assists: 0,
@@ -357,7 +359,7 @@ function computeTeamProfile(
   let workSum = 0;
   let passSum = 0;
   let outfieldCount = 0;
-  let gkQuality = 8.5;
+  let gkQuality = 5.5;
 
   const finishScores: number[] = [];
   const attPaces: number[] = [];
@@ -687,7 +689,7 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
       const readinessCtx = side === 'home' ? homeReadiness : awayReadiness;
       for (let i = 0; i < team.length; i++) {
         const p = team[i];
-        if (!p.onPitch) continue;
+        if (!p.onPitch || p.injured) continue;
         const condPenalty = p.condition < 72 ? 1.6 : 1.0;
         const prob = baseInjuryProb * p.readiness.injuryRiskMultiplier * condPenalty;
         if (rng.next() < prob) {
@@ -695,12 +697,14 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
           const rawDays = rng.int(entry.minDays, entry.maxDays);
           const days = Math.max(2, Math.round(rawDays * (1 - readinessCtx.medicalMitigation * 0.45)));
           p.condition = Math.max(20, p.condition - 24);
+          p.injured = true;
+          p.onPitch = false;
           injuries.push({ playerId: p.player.id, days, type: entry.type });
           pushEvent(minute, side, 'INJURY', 'key', {
             playerId: p.player.id,
             text: `Injury! ${p.player.shortName} picks up a ${entry.type}.`,
           });
-          if (subsUsed[side] < 5 && (p.position !== 'GK' || (side === 'home' ? homeSel.bench : awaySel.bench).some((b) => b.positions.GK >= 14))) {
+          if (subsUsed[side] < 5) {
             performSubstitution(side, p, minute);
           }
           break;

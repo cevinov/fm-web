@@ -521,4 +521,109 @@ describe('AI Match Resolver Calibration & Season Promotion/Relegation', () => {
     expect(updatedFix.awayGoals).toBe(rep.awayGoals);
     expect(applied.world.matchReports?.[firstFixture.id]).toEqual(rep);
   });
+
+  it('takes un-substituted injured players off the pitch without duplicate injuries and uses outfielder-in-goal fallback when no bench GK exists', () => {
+    const world = generateStarterWorld(404, 2025);
+    const [home, away] = world.clubs.filter((c) => c.leagueId === world.leagues[0].id);
+    const homeSquadBase = world.players.filter((p) => p.clubId === home.id);
+    const awaySquad = world.players.filter((p) => p.clubId === away.id);
+
+    const poorMedHome = {
+      ...home,
+      facilities: { ...home.facilities, medical: 1 },
+      staffSummary: { ...home.staffSummary, medical: 1, sportsScience: 1 },
+    };
+
+    // High-risk home squad with empty bench so any injury is un-substitutable
+    const fragileHomeSquad = homeSquadBase.map((p) => ({
+      ...p,
+      condition: 35,
+      fatigue: 85,
+      knockSeverity: 2 as const,
+      hidden: { ...p.hidden, injuryProneness: 20 },
+    }));
+    const baseHomeTactic = createDefaultTactic(home.id, fragileHomeSquad);
+    const emptyBenchTactic: Tactic = { ...baseHomeTactic, benchIds: [] };
+    const awayTactic = createDefaultTactic(away.id, awaySquad);
+
+    let sawUnSubbedInjury = false;
+    for (let s = 1; s <= 40; s++) {
+      const rep = resolveBackgroundMatch({
+        fixtureId: `inj-empty-${s}`,
+        seed: 80000 + s,
+        homeClub: poorMedHome,
+        awayClub: away,
+        homeSquad: fragileHomeSquad,
+        awaySquad,
+        homeTactic: emptyBenchTactic,
+        awayTactic,
+      });
+
+      const homeInjuries = rep.events.filter((e) => e.type === 'INJURY' && e.side === 'home');
+      // No player can appear more than once in report.injuries
+      const injIds = rep.injuries.map((inj) => inj.playerId);
+      expect(new Set(injIds).size).toBe(injIds.length);
+
+      for (const ev of homeInjuries) {
+        if (ev.minute < 89 && ev.playerId) {
+          sawUnSubbedInjury = true;
+          const pStat = rep.playerStats?.[ev.playerId];
+          expect(pStat).toBeDefined();
+          // Player left the pitch upon injury and stopped accumulating minutes
+          expect(pStat!.minutes).toBeLessThanOrEqual(ev.minute);
+        }
+      }
+    }
+    expect(sawUnSubbedInjury).toBe(true);
+
+    // Outfielder-in-goal fallback when the starting GK is injured and bench has only outfielders
+    const fragileGkSquad = homeSquadBase.map((p) =>
+      p.id === baseHomeTactic.slots[0].playerId
+        ? {
+            ...p,
+            condition: 20,
+            fatigue: 95,
+            knockSeverity: 2 as const,
+            hidden: { ...p.hidden, injuryProneness: 20 },
+          }
+        : p,
+    );
+    const outfieldOnlyBenchIds = baseHomeTactic.benchIds.filter((id) => {
+      const player = fragileGkSquad.find((p) => p.id === id);
+      return player && player.positions.GK < 14;
+    });
+    expect(outfieldOnlyBenchIds.length).toBeGreaterThan(0);
+    const noGkBenchTactic: Tactic = { ...baseHomeTactic, benchIds: outfieldOnlyBenchIds };
+    const startingGkId = baseHomeTactic.slots[0].playerId;
+
+    let sawGkFallbackSub = false;
+    for (let s = 1; s <= 120; s++) {
+      const rep = resolveBackgroundMatch({
+        fixtureId: `inj-gk-${s}`,
+        seed: 90000 + s,
+        homeClub: poorMedHome,
+        awayClub: away,
+        homeSquad: fragileGkSquad,
+        awaySquad,
+        homeTactic: noGkBenchTactic,
+        awayTactic,
+      });
+      const gkInj = rep.events.find(
+        (e) => e.type === 'INJURY' && e.side === 'home' && e.playerId === startingGkId,
+      );
+      if (gkInj) {
+        const subEv = rep.events.find(
+          (e) =>
+            e.type === 'SUBSTITUTION' &&
+            e.side === 'home' &&
+            e.secondaryPlayerId === startingGkId,
+        );
+        expect(subEv).toBeDefined();
+        expect(outfieldOnlyBenchIds).toContain(subEv!.playerId);
+        sawGkFallbackSub = true;
+        break;
+      }
+    }
+    expect(sawGkFallbackSub).toBe(true);
+  });
 });
