@@ -25,13 +25,22 @@ interface DataSourceCard {
 
 const PRIMARY_SOURCES: readonly DataSourceCard[] = [
   {
+    id: 'kaggle-fc27-mikedpad',
+    badge: 'Latest · FC 27 (1-Click Sync)',
+    title: 'Kaggle — EA SPORTS FC™ 27 Player Ratings (mikedpad)',
+    url: 'https://www.kaggle.com/datasets/mikedpad/ea-sports-fc27-player-ratings',
+    description:
+      '19,789 real players directly from EA’s official FC 27 ratings API (60 columns: overall, positions, club, league, birthdate, detailed sub-attributes & GK stats). Men’s Football is auto-filtered cleanly.',
+    tip: 'Use the 1-click "EA SPORTS FC 27" preset under Pack Manager → Kaggle Auto-Sync (slug: mikedpad/ea-sports-fc27-player-ratings).',
+  },
+  {
     id: 'kaggle-fc26-rovnez',
-    badge: 'Best Match · 25/26',
+    badge: '25/26 · 1-Click Sync',
     title: 'Kaggle — FC 26 (FIFA 26) Player Data',
     url: 'https://www.kaggle.com/datasets/rovnez/fc-26-fifa-26-player-data',
     description:
       '18,000+ real players scraped from SoFIFA with 110+ attributes (Overall, Potential, Pace, Shooting, Passing, Dribbling, Defending, GK stats, wages, values, clubs, and leagues).',
-    tip: 'Download the ZIP, extract the main men’s players .csv file, and upload it in Pack Manager.',
+    tip: 'Pull in one click via Kaggle Auto-Sync (slug: rovnez/fc-26-fifa-26-player-data) or upload the extracted .csv.',
   },
   {
     id: 'kaggle-eafc26-szelee',
@@ -40,7 +49,7 @@ const PRIMARY_SOURCES: readonly DataSourceCard[] = [
     url: 'https://www.kaggle.com/datasets/szelee/eafc26-player-database',
     description:
       'Complete database split cleanly into men’s and women’s CSV files with full attribute breakdowns across all major European 1st and 2nd divisions.',
-    tip: 'Upload EAFC26-Men.csv directly—FM-Web accepts CSV files up to 50 MB.',
+    tip: 'Pull via Kaggle Auto-Sync (slug: szelee/eafc26-player-database) — FM-Web auto-picks EAFC26-Men.csv from the ZIP.',
   },
 ];
 
@@ -226,21 +235,32 @@ export function DataGuidePage({ onOpenPackManager }: DataGuidePageProps) {
           </div>
           <ol className="space-y-2 text-xs text-slate-300 list-decimal list-inside">
             <li>
-              Download a men’s player CSV from one of the Kaggle links above (unzip if downloaded as
-              a <code>.zip</code>).
+              <strong>One-time Kaggle token setup:</strong> Visit{' '}
+              <a
+                href="https://www.kaggle.com/settings"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sky-300 underline hover:text-sky-200"
+              >
+                kaggle.com/settings
+              </a>{' '}
+              → scroll to <strong>API</strong> → click <strong>Create New Token</strong> to download{' '}
+              <code>kaggle.json</code>.
             </li>
             <li>
-              Open <strong>Save &amp; Pack Manager</strong> → <strong>Database Packs</strong>.
+              Open <strong>Save &amp; Pack Manager</strong> → <strong>Kaggle Auto-Sync</strong>,
+              enter your Kaggle username &amp; key (or paste <code>kaggle.json</code>), and click{' '}
+              <strong>Save Kaggle Key</strong>.
             </li>
             <li>
-              Give the pack a clear name (e.g. <code>Real World 25/26</code> or{' '}
-              <code>Real World 26/27</code>), set the starting season year, choose the{' '}
-              <code>.csv</code>, and click <strong>Upload</strong>.
+              Pick a 1-click preset (e.g. <strong>EA SPORTS FC 27</strong>) or paste any future
+              Kaggle dataset slug, then click <strong>Pull &amp; Import from Kaggle</strong>—FM-Web
+              downloads, unzips, converts attributes, and saves the pack automatically.
             </li>
             <li>
-              In <strong>Start New Career</strong>, pick your uploaded pack from the dropdown,
-              select your nation &amp; division (Tier 1 or Tier 2), choose your club (e.g. Chelsea),
-              and click <strong>Launch Career</strong>.
+              In <strong>Start New Career</strong>, choose your synced pack, pick your nation &amp;
+              division (Tier 1 or Tier 2), choose your club (e.g. Chelsea), and click{' '}
+              <strong>Launch Career</strong>.
             </li>
           </ol>
         </section>

@@ -382,4 +382,44 @@ describe('Real-world EA FC CSV & fm-pack-v1 importer', () => {
     expect(imported.technical.finishing).toBe(20);
     expect(imported.hidden.consistency).toBe(20);
   });
+
+  it('parses EA SPORTS FC 27 60-column schema, computes age from birthdate, and excludes Women’s Football cleanly', () => {
+    const fc27Csv = [
+      'id,common_name,first_name,last_name,overall,position,other_positions,club,league,country,gender,foot,birthdate,pace,shooting,passing,dribbling,defending,physicality,crossing,finishing,heading_accuracy,short_passing,volleys,curve,free_kick_accuracy,long_passing,ball_control,acceleration,sprint_speed,agility,reactions,balance,shot_power,jumping,stamina,strength,long_shots,aggression,interceptions,positioning,vision,penalties,composure,awareness,standing_tackle,sliding_tackle,gk_diving,gk_handling,gk_kicking,gk_positioning,gk_reflexes',
+      '257534,,Cole,Palmer,87,CAM,"RW ST",Chelsea,Premier League,England,Men\'s Football,Left,2002-05-06,82,86,87,89,52,70,84,88,65,88,83,86,85,84,90,83,81,86,87,80,85,68,82,66,85,58,55,86,89,90,89,54,50,42,,,,,',
+      '227125,,Sam,Kerr,90,ST,"LW",Chelsea,Premier League,Australia,Women\'s Football,Right,1993-09-10,85,90,78,88,45,84,74,92,88,80,89,78,70,72,88,86,85,86,91,83,87,90,84,82,80,68,48,92,80,82,89,42,40,35,,,,,',
+      '235883,,Robert,Sanchez,81,GK,"",Chelsea,Premier League,Spain,Men\'s Football,Right,1997-11-18,,,,,,,15,12,18,45,12,15,14,42,35,48,46,55,80,52,55,75,45,76,14,42,20,15,48,22,70,18,16,14,82,79,76,80,85',
+    ].join('\n');
+
+    const res = parseEaFcCsvToPack(fc27Csv, 'EA SPORTS FC 27', 2026);
+    expect(res.errors).toHaveLength(0);
+    expect(res.pack).not.toBeNull();
+    expect(res.stats?.clubsParsed).toBe(1);
+    expect(res.stats?.playersParsed).toBe(2);
+
+    const palmer = res.pack!.players.find((p) => p.name === 'Cole Palmer')!;
+    expect(palmer).toBeDefined();
+    expect(palmer.age).toBe(24);
+    expect(palmer.dateOfBirth).toBe('2002-05-06');
+    expect(palmer.preferredFoot).toBe('LEFT');
+    expect(palmer.positions.AMC).toBe(20);
+    expect(palmer.positions.AMR).toBeGreaterThanOrEqual(14);
+    expect(palmer.positions.ST).toBeGreaterThanOrEqual(14);
+    expect(palmer.technical.finishing).toBe(mapEaFcToFm(88));
+    expect(palmer.technical.freeKickTaking).toBe(mapEaFcToFm(85));
+    expect(palmer.technical.marking).toBe(mapEaFcToFm(54));
+    expect(Number.isFinite(palmer.marketValueUsd)).toBe(true);
+    expect(palmer.marketValueUsd).toBeGreaterThan(0);
+    expect(Number.isFinite(palmer.wageWeeklyUsd)).toBe(true);
+    expect(palmer.wageWeeklyUsd).toBeGreaterThan(0);
+
+    const gk = res.pack!.players.find((p) => p.name === 'Robert Sanchez')!;
+    expect(gk).toBeDefined();
+    expect(gk.goalkeeping.reflexes).toBe(mapEaFcToFm(85));
+    expect(gk.age).toBe(28);
+
+    // Women's row excluded cleanly without per-row spam
+    expect(res.pack!.players.some((p) => p.name.includes('Kerr'))).toBe(false);
+    expect(res.warnings.some((w) => /women|female/i.test(w))).toBe(true);
+  });
 });

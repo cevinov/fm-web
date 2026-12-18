@@ -59,14 +59,22 @@ export const packs = sqliteTable(
   (table) => [index('idx_packs_created_at').on(table.createdAt)],
 );
 
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
 export const metaSchema = {
   users,
   sessions,
   saves,
   packs,
+  settings,
 };
 
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type SaveIndexRow = typeof saves.$inferSelect;
 export type PackIndexRow = typeof packs.$inferSelect;
+export type SettingRow = typeof settings.$inferSelect;

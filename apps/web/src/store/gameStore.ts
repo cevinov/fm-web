@@ -104,6 +104,18 @@ export interface GameStoreState {
   deleteSave: (saveId: string) => Promise<void>;
 
   uploadPack: (formData: FormData) => Promise<PackUploadResponse>;
+  syncKagglePack: (body: {
+    datasetSlug: string;
+    name?: string;
+    seasonYear?: number;
+    csvFileName?: string;
+  }) => Promise<PackUploadResponse>;
+  syncUrlPack: (body: {
+    url: string;
+    name?: string;
+    seasonYear?: number;
+    csvFileName?: string;
+  }) => Promise<PackUploadResponse>;
   deletePack: (packId: string) => Promise<boolean>;
 
   refreshDashboard: (saveId?: string) => Promise<void>;
@@ -417,6 +429,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   uploadPack: async (formData) => {
     const res = await apiClient.uploadPack(formData);
+    set((s) => ({
+      packs: [res.pack, ...s.packs.filter((p) => p.id !== res.pack.id)],
+    }));
+    return res;
+  },
+
+  syncKagglePack: async (body) => {
+    const res = await apiClient.syncKagglePack(body);
+    set((s) => ({
+      packs: [res.pack, ...s.packs.filter((p) => p.id !== res.pack.id)],
+    }));
+    return res;
+  },
+
+  syncUrlPack: async (body) => {
+    const res = await apiClient.syncUrlPack(body);
     set((s) => ({
       packs: [res.pack, ...s.packs.filter((p) => p.id !== res.pack.id)],
     }));
