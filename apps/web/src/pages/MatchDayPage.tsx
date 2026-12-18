@@ -392,6 +392,7 @@ export function MatchDayPage({
   const reconnectAttemptRef = useRef(0);
   const phaseRef = useRef<MatchPhase>('PRE_MATCH');
   phaseRef.current = phase;
+  const pendingTeamTalkPhaseRef = useRef<'PRE_MATCH' | 'HALF_TIME' | null>(null);
 
   if (!audioRef.current) {
     audioRef.current = new MatchAudioEngine();
@@ -554,19 +555,22 @@ export function MatchDayPage({
             if (!msg.ok) {
               setLastCommandError(msg.error ?? `Command ${msg.commandType} rejected`);
               setCommandNotice(null);
-              if (
-                msg.commandType === 'teamTalk' &&
-                msg.error?.toLowerCase().includes('already delivered')
-              ) {
-                if (phaseRef.current === 'PRE_MATCH') setPreMatchTalkHandled(true);
-                if (phaseRef.current === 'HALF_TIME') setHalfTimeTalkHandled(true);
+              if (msg.commandType === 'teamTalk') {
+                const targetPhase = pendingTeamTalkPhaseRef.current ?? phaseRef.current;
+                pendingTeamTalkPhaseRef.current = null;
+                if (msg.error?.toLowerCase().includes('already delivered')) {
+                  if (targetPhase === 'PRE_MATCH') setPreMatchTalkHandled(true);
+                  if (targetPhase === 'HALF_TIME') setHalfTimeTalkHandled(true);
+                }
               }
             } else {
               setLastCommandError(null);
               if (msg.commandType === 'teamTalk') {
+                const targetPhase = pendingTeamTalkPhaseRef.current ?? phaseRef.current;
+                pendingTeamTalkPhaseRef.current = null;
                 setCommandNotice('Team talk delivered to the dressing room.');
-                if (phaseRef.current === 'PRE_MATCH') setPreMatchTalkHandled(true);
-                if (phaseRef.current === 'HALF_TIME') setHalfTimeTalkHandled(true);
+                if (targetPhase === 'PRE_MATCH') setPreMatchTalkHandled(true);
+                if (targetPhase === 'HALF_TIME') setHalfTimeTalkHandled(true);
               } else if (msg.commandType === 'shout') {
                 setCommandNotice('Touchline shout relayed to the players.');
               } else if (msg.commandType === 'substitute') {
@@ -636,15 +640,16 @@ export function MatchDayPage({
     };
   }, [saveId, fixtureId, wsFactory, reconnectNonce, playAudioForNewEvents]);
 
-  const sendCommand = useCallback((cmd: ClientMatchCommand) => {
+  const sendCommand = useCallback((cmd: ClientMatchCommand): boolean => {
     audioRef.current?.unlock();
     const sock = wsRef.current;
     if (!sock || sock.readyState !== WebSocket.OPEN) {
       setLastCommandError('Not connected to live match session. Reconnecting...');
-      return;
+      return false;
     }
     setLastCommandError(null);
     sock.send(JSON.stringify(cmd));
+    return true;
   }, []);
 
   const handleToggleSound = useCallback(() => {
@@ -658,14 +663,14 @@ export function MatchDayPage({
   const handleTeamTalk = useCallback(
     (talkPhase: 'PRE_MATCH' | 'HALF_TIME', tone: TeamTalkTone) => {
       if (!clubMeta) return;
-      sendCommand({
+      const sent = sendCommand({
         type: 'teamTalk',
         side: clubMeta.userSide,
         phase: talkPhase,
         tone,
       });
-      if (talkPhase === 'PRE_MATCH') setPreMatchTalkHandled(true);
-      if (talkPhase === 'HALF_TIME') setHalfTimeTalkHandled(true);
+      if (!sent) return;
+      pendingTeamTalkPhaseRef.current = talkPhase;
     },
     [clubMeta, sendCommand],
   );

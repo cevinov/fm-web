@@ -228,7 +228,7 @@ export function interpolateMatchFrame(
   };
 }
 
-function computePitchMetrics(width: number, height: number): PitchMetrics {
+export function computePitchMetrics(width: number, height: number): PitchMetrics {
   const w = Math.max(320, width);
   const h = Math.max(200, height);
   const scale = Math.min(w / VIEW_METERS_W, h / VIEW_METERS_H);
@@ -239,7 +239,7 @@ function computePitchMetrics(width: number, height: number): PitchMetrics {
   return { width: w, height: h, scale, offsetX, offsetY, pitchPxW, pitchPxH };
 }
 
-function drawStaticPitch(
+export function drawStaticPitch(
   pitchGfx: Graphics,
   netLeftGfx: Graphics,
   netRightGfx: Graphics,
@@ -288,6 +288,7 @@ function drawStaticPitch(
 
   // Halfway line & center circle
   pitchGfx
+    .beginPath()
     .moveTo(mx(52.5), my(0))
     .lineTo(mx(52.5), my(68))
     .stroke(lineStyle);
@@ -320,18 +321,20 @@ function drawStaticPitch(
   // Penalty D arcs (9.15m from penalty spot outside the 16.5m box)
   const arcHalfAngle = Math.acos((16.5 - 11) / 9.15);
   pitchGfx
+    .beginPath()
     .arc(mx(11), my(34), 9.15 * scale, -arcHalfAngle, arcHalfAngle)
     .stroke(lineStyle);
   pitchGfx
+    .beginPath()
     .arc(mx(94), my(34), 9.15 * scale, Math.PI - arcHalfAngle, Math.PI + arcHalfAngle)
     .stroke(lineStyle);
 
   // Corner arcs
   const cornerR = 1.3 * scale;
-  pitchGfx.arc(mx(0), my(0), cornerR, 0, Math.PI / 2).stroke(lineStyle);
-  pitchGfx.arc(mx(105), my(0), cornerR, Math.PI / 2, Math.PI).stroke(lineStyle);
-  pitchGfx.arc(mx(105), my(68), cornerR, Math.PI, (Math.PI * 3) / 2).stroke(lineStyle);
-  pitchGfx.arc(mx(0), my(68), cornerR, (Math.PI * 3) / 2, Math.PI * 2).stroke(lineStyle);
+  pitchGfx.beginPath().arc(mx(0), my(0), cornerR, 0, Math.PI / 2).stroke(lineStyle);
+  pitchGfx.beginPath().arc(mx(105), my(0), cornerR, Math.PI / 2, Math.PI).stroke(lineStyle);
+  pitchGfx.beginPath().arc(mx(105), my(68), cornerR, Math.PI, (Math.PI * 3) / 2).stroke(lineStyle);
+  pitchGfx.beginPath().arc(mx(0), my(68), cornerR, (Math.PI * 3) / 2, Math.PI * 2).stroke(lineStyle);
 
   // Draw goal nets around local pivot at goal line so ripple scales cleanly from goal line!
   const goalH = (GOAL_Y_MAX - GOAL_Y_MIN) * scale;
@@ -347,6 +350,7 @@ function drawStaticPitch(
   for (let i = 1; i <= 4; i++) {
     const ny = -goalH / 2 + (goalH * i) / 5;
     netLeftGfx
+      .beginPath()
       .moveTo(-goalDepth, ny)
       .lineTo(0, ny)
       .stroke({ width: 0.8, color: 0xe2e8f0, alpha: 0.35 });
@@ -361,6 +365,7 @@ function drawStaticPitch(
   for (let i = 1; i <= 4; i++) {
     const ny = -goalH / 2 + (goalH * i) / 5;
     netRightGfx
+      .beginPath()
       .moveTo(0, ny)
       .lineTo(goalDepth, ny)
       .stroke({ width: 0.8, color: 0xe2e8f0, alpha: 0.35 });
@@ -819,6 +824,7 @@ export function PitchCanvas({
             const dashStep = 6;
             for (let py = my(0); py < my(PITCH_WIDTH); py += dashStep * 2) {
               offsideGfx
+                .beginPath()
                 .moveTo(ox, py)
                 .lineTo(ox, Math.min(my(PITCH_WIDTH), py + dashStep))
                 .stroke({ width: 2, color: 0x38bdf8, alpha: alpha * 0.88 });
@@ -860,6 +866,7 @@ export function PitchCanvas({
           const p1 = ballTrail[i];
           const ratio = i / ballTrail.length;
           trailGfx
+            .beginPath()
             .moveTo(mx(p0.x), my(p0.y) - p0.z * scale * 0.35)
             .lineTo(mx(p1.x), my(p1.y) - p1.z * scale * 0.35)
             .stroke({
@@ -974,6 +981,7 @@ export function PitchCanvas({
               const startA = -Math.PI / 2;
               const endA = startA + Math.PI * 2 * frac;
               node.staminaArc
+                .beginPath()
                 .arc(0, 0, tokenRadius + 2.3, startA, endA)
                 .stroke({ width: 1.8, color: condColor, alpha: 0.88, cap: 'round' });
             }

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Graphics } from 'pixi.js';
 import {
   LiveMatchSession,
   createDefaultTactic,
@@ -14,6 +15,8 @@ import {
   type MatchServerMessage,
 } from '../pages/MatchDayPage.js';
 import {
+  computePitchMetrics,
+  drawStaticPitch,
   interpolateMatchFrame,
   PitchCanvas,
   resolveTeamKitColors,
@@ -238,6 +241,70 @@ describe('PitchCanvas helpers & fallback', () => {
     await waitFor(() => {
       expect(screen.getByTestId('pitch-fallback')).toBeTruthy();
     });
+  });
+
+  it('draws static pitch and stamina arcs with beginPath() so all arc paths and bounds stay finite (no NaN vertices)', () => {
+    const pitchGfx = new Graphics();
+    const netLeftGfx = new Graphics();
+    const netRightGfx = new Graphics();
+    const metrics = computePitchMetrics(1050, 680);
+
+    drawStaticPitch(pitchGfx, netLeftGfx, netRightGfx, metrics);
+
+    const assertGraphicsFinite = (gfx: Graphics, expectedArcPaths: number) => {
+      const bounds = gfx.bounds;
+      expect(Number.isFinite(bounds.minX)).toBe(true);
+      expect(Number.isFinite(bounds.minY)).toBe(true);
+      expect(Number.isFinite(bounds.maxX)).toBe(true);
+      expect(Number.isFinite(bounds.maxY)).toBe(true);
+
+      let arcPathCount = 0;
+      for (const instr of gfx.context.instructions) {
+        if (instr.action !== 'fill' && instr.action !== 'stroke') continue;
+        const path = instr.data.path;
+        const hasArc = path.instructions.some((p) => p.action === 'arc');
+        if (hasArc) {
+          arcPathCount++;
+          // beginPath() ensures the path begins directly with 'arc' rather than stale moveTo(52.5, 68) or moveTo(undefined, undefined)
+          expect(path.instructions[0]?.action).toBe('arc');
+        }
+        for (const step of path.instructions) {
+          for (const val of step.data) {
+            if (typeof val === 'number') {
+              expect(Number.isFinite(val)).toBe(true);
+            } else if (step.action === 'moveTo' || step.action === 'lineTo') {
+              throw new Error(`Unexpected non-numeric coordinate in ${step.action}: ${String(val)}`);
+            }
+          }
+        }
+        for (const prim of path.shapePath.shapePrimitives) {
+          const pts = (prim.shape as { points?: number[] }).points;
+          if (pts) {
+            for (const coord of pts) {
+              expect(Number.isFinite(coord)).toBe(true);
+            }
+          }
+        }
+      }
+      expect(arcPathCount).toBe(expectedArcPaths);
+    };
+
+    // 2 penalty D arcs + 4 corner arcs = 6 independent arc paths
+    assertGraphicsFinite(pitchGfx, 6);
+    assertGraphicsFinite(netLeftGfx, 0);
+    assertGraphicsFinite(netRightGfx, 0);
+
+    // Also verify repeated stamina arc redraws begin cleanly without NaN points
+    const staminaGfx = new Graphics();
+    staminaGfx.beginPath().arc(0, 0, 12, -Math.PI / 2, Math.PI).stroke({ width: 1.8, color: 0x34d399 });
+    staminaGfx.clear();
+    staminaGfx.beginPath().arc(0, 0, 12, -Math.PI / 2, Math.PI * 0.5).stroke({ width: 1.8, color: 0xfbbf24 });
+    assertGraphicsFinite(staminaGfx, 1);
+
+    pitchGfx.destroy(true);
+    netLeftGfx.destroy(true);
+    netRightGfx.destroy(true);
+    staminaGfx.destroy(true);
   });
 });
 
@@ -473,5 +540,80 @@ describe('MatchDayPage Live WebSocket Lifecycle', () => {
       expect(squadSpy).toHaveBeenCalled();
       expect(compSpy).toHaveBeenCalled();
     });
+  });
+
+  it('does not dismiss the team-talk panel or transmit when WebSocket is disconnected', async () => {
+    const { session, clubMeta } = buildTestMatchFixture();
+    const snapshot = session.getSnapshot();
+
+    render(
+      <MatchDayPage
+        saveId="save-test-1"
+        fixtureId="fix-test-1"
+        wsFactory={(url) => new MockWebSocket(url) as unknown as WebSocket}
+      />,
+    );
+
+    const ws1 = MockWebSocket.instances[0];
+    act(() => {
+      ws1.open();
+      ws1.emitServer({
+        type: 'snapshot',
+        snapshot,
+        clubMeta,
+        isPlaying: false,
+        speed: 1,
+        highlightMode: 'key',
+      });
+    });
+
+    expect(screen.getByTestId('team-talk-panel')).toBeTruthy();
+
+    // Drop WebSocket before user clicks team talk
+    vi.useFakeTimers();
+    act(() => {
+      ws1.dropConnection();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /keep calm/i }));
+
+    // Command is NOT sent and panel stays open with connection error
+    expect(ws1.sent.filter((c) => c.type === 'teamTalk')).toHaveLength(0);
+    expect(screen.getByTestId('team-talk-panel')).toBeTruthy();
+    expect(screen.getByText(/not connected to live match session/i)).toBeTruthy();
+
+    // After reconnecting, sending team talk waits for commandResult { ok: true } before dismissing
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    vi.useRealTimers();
+
+    const ws2 = MockWebSocket.instances[1];
+    act(() => {
+      ws2.open();
+      ws2.emitServer({
+        type: 'snapshot',
+        snapshot,
+        clubMeta,
+        isPlaying: false,
+        speed: 1,
+        highlightMode: 'key',
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /keep calm/i }));
+    expect(ws2.sent).toContainEqual({
+      type: 'teamTalk',
+      side: 'home',
+      phase: 'PRE_MATCH',
+      tone: 'CALM',
+    });
+    // Still open until server acknowledges ok: true
+    expect(screen.getByTestId('team-talk-panel')).toBeTruthy();
+
+    act(() => {
+      ws2.emitServer({ type: 'commandResult', commandType: 'teamTalk', ok: true });
+    });
+    expect(screen.queryByTestId('team-talk-panel')).toBeNull();
   });
 });
