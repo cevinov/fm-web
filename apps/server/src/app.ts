@@ -10,9 +10,11 @@ import { registerAuthRoutes } from './auth/routes.js';
 import { openMetaDb, type MetaDb } from './db/meta-db.js';
 import { InvalidIdError } from './db/paths.js';
 import { closeSaveDbHandles } from './db/save-db.js';
+import { registerFinanceRoutes } from './routes/finances.js';
 import { registerGameRoutes } from './routes/game.js';
 import { registerPackRoutes } from './routes/packs.js';
 import { registerSaveRoutes } from './routes/saves.js';
+import { registerTransferRoutes } from './routes/transfers.js';
 import { registerMatchWsRoutes } from './ws/match-ws.js';
 import type { DnsLookupFn } from './packs/remote-fetch.js';
 
@@ -105,6 +107,10 @@ export async function buildApp(
     onSaveMutated: (saveId) => matchHub.evictSave(saveId),
   });
   registerGameRoutes(app, metaDb, config);
+  registerTransferRoutes(app, metaDb, config);
+  registerFinanceRoutes(app, metaDb, config, {
+    onSaveMutated: (saveId) => matchHub.evictSave(saveId),
+  });
 
   const webDistDir = config.webDistDir;
   if (webDistDir && fs.existsSync(webDistDir) && fs.statSync(webDistDir).isDirectory()) {

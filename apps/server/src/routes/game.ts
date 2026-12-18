@@ -1,7 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Club, Fixture, WorldSnapshot } from '@fm-web/engine';
+import {
+  findAvailableTakeoverClubs,
+  type Club,
+  type Fixture,
+  type WorldSnapshot,
+} from '@fm-web/engine';
 import type { ServerConfig } from '../config.js';
 import { createCheckpoint } from '../db/checkpoints.js';
 import type { MetaDb } from '../db/meta-db.js';
@@ -229,6 +234,25 @@ export function registerGameRoutes(
       const meta = getSaveMetaState(config.dataDir, safeSaveId);
       const world = loadWorldSnapshot(config.dataDir, safeSaveId);
 
+      // 0. If the user manager has been sacked, stop immediately without advancing days
+      if (world.managerState?.status === 'SACKED') {
+        const nextBefore = findNextUserFixture(world, meta.userClubId);
+        return {
+          currentDate: world.currentDate,
+          seasonYear: world.seasonYear,
+          daysAdvanced: 0,
+          stopReason: 'SACKED' as const,
+          rolledOver: false,
+          resolvedFixturesCount: 0,
+          resolvedFixtures: [],
+          newInboxItems: [],
+          nextFixture: nextBefore,
+          unreadInboxCount: world.inbox.filter((m) => !m.read).length,
+          managerState: world.managerState,
+          availableTakeoverClubs: findAvailableTakeoverClubs(world, meta.userClubId),
+        };
+      }
+
       // 1. If all season fixtures are already played, execute season rollover cleanly
       if (world.fixtures.length > 0 && world.fixtures.every((f) => f.status === 'PLAYED')) {
         const rolled = await runSeasonRollover(world);
@@ -313,6 +337,7 @@ export function registerGameRoutes(
       }
 
       const nextFixture = findNextUserFixture(burst.world, meta.userClubId);
+      const isSacked = burst.stopReason === 'SACKED' || burst.world.managerState?.status === 'SACKED';
       return {
         currentDate: burst.world.currentDate,
         seasonYear: burst.world.seasonYear,
@@ -324,6 +349,10 @@ export function registerGameRoutes(
         newInboxItems: burst.newInboxItems,
         nextFixture,
         unreadInboxCount: burst.world.inbox.filter((m) => !m.read).length,
+        managerState: burst.world.managerState,
+        ...(isSacked
+          ? { availableTakeoverClubs: findAvailableTakeoverClubs(burst.world, meta.userClubId) }
+          : {}),
       };
     });
   });

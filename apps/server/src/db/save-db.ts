@@ -1491,34 +1491,58 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
   }
 }
 
+export interface PersistWorldOptions {
+  userClubId?: string;
+}
+
 /**
  * Atomically persists an updated `WorldSnapshot` to an existing per-save SQLite database.
+ * Optionally updates `meta_state.user_club_id` inside the same transaction (e.g., on manager club takeover).
  */
 export function persistWorldChanges(
   dataDir: string,
   saveId: string,
   snapshot: WorldSnapshot,
+  options?: PersistWorldOptions,
 ): void {
   const saveDb = openSaveDb(dataDir, saveId);
   try {
     const now = Date.now();
     const tx = saveDb.sqlite.transaction(() => {
-      const result = saveDb.sqlite
-        .prepare(
-          `UPDATE meta_state
-           SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
-               season_history_json = ?, manager_state_json = ?, updated_at = ?
-           WHERE id = 1`,
-        )
-        .run(
-          CURRENT_SCHEMA_VERSION,
-          snapshot.seed,
-          snapshot.seasonYear,
-          snapshot.currentDate,
-          snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
-          snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
-          now,
-        );
+      const result = options?.userClubId
+        ? saveDb.sqlite
+            .prepare(
+              `UPDATE meta_state
+               SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
+                   user_club_id = ?, season_history_json = ?, manager_state_json = ?, updated_at = ?
+               WHERE id = 1`,
+            )
+            .run(
+              CURRENT_SCHEMA_VERSION,
+              snapshot.seed,
+              snapshot.seasonYear,
+              snapshot.currentDate,
+              options.userClubId,
+              snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
+              snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
+              now,
+            )
+        : saveDb.sqlite
+            .prepare(
+              `UPDATE meta_state
+               SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
+                   season_history_json = ?, manager_state_json = ?, updated_at = ?
+               WHERE id = 1`,
+            )
+            .run(
+              CURRENT_SCHEMA_VERSION,
+              snapshot.seed,
+              snapshot.seasonYear,
+              snapshot.currentDate,
+              snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
+              snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
+              now,
+            );
       if (result.changes === 0) {
         throw new Error(`Missing meta_state in save database: ${saveId}`);
       }

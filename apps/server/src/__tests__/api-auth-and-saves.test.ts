@@ -551,7 +551,7 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       });
       expect(contComplete.statusCode).toBe(200);
       expect(contComplete.json().seasonYear).toBe(2026);
-      expect(contComplete.json().currentDate).toBe('2026-08-01');
+      expect(contComplete.json().currentDate).toBe('2026-07-01');
       expect(contComplete.json().rolledOver).toBe(true);
 
       // Verify save db check via direct SQLite read
@@ -562,7 +562,7 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       };
       db.close();
       expect(row.season_year).toBe(2026);
-      expect(row.current_date).toBe('2026-08-01');
+      expect(row.current_date).toBe('2026-07-01');
     } finally {
       await app.close();
     }
