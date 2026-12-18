@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-18-fm-web-design.md`
 
+**Milestone 1 Addendum (Merged into `main`):** Extended with an in-game **Data Packs Guide** menu (`c62f56e`) and **1-Click Kaggle Official API Sync, SSRF-Safe Direct HTTPS URL Import & EA SPORTS FC 27 60-Column Schema Support** — see `docs/superpowers/specs/2026-12-18-kaggle-sync-design.md` and `docs/superpowers/plans/2026-12-18-kaggle-sync-and-fc27.md`.
+
 ## Global Constraints
 
 - Single-player only; personal single-account login (one-time setup or `FM_ADMIN_USER`/`FM_ADMIN_PASS` env vars, `crypto.scrypt` + per-user salt, `HttpOnly; SameSite=Lax` cookie, `Secure` auto-enabled behind `trustProxy: true`, 5 attempts / 15 min login rate limit).
