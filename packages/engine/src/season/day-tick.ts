@@ -343,8 +343,10 @@ export function advanceOneDay(
     }
 
     const isUserMatch = rawFix.homeClubId === userClubId || rawFix.awayClubId === userClubId;
-    if (rawFix.date === nextDate && isUserMatch) {
-      userFixtureToday = rawFix;
+    if (rawFix.date <= nextDate && isUserMatch) {
+      if (!userFixtureToday || rawFix.date < userFixtureToday.date) {
+        userFixtureToday = rawFix;
+      }
       return rawFix;
     }
 

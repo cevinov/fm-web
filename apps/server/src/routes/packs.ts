@@ -434,7 +434,12 @@ export function registerPackRoutes(
       createdAt: now,
     };
 
-    metaDb.db.insert(metaSchema.packs).values(row).run();
+    try {
+      metaDb.db.insert(metaSchema.packs).values(row).run();
+    } catch (err) {
+      fs.rmSync(getPackFilePath(config.dataDir, packId, 'json'), { force: true });
+      throw err;
+    }
 
     return reply.code(201).send({
       packId,

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { eq, lte } from 'drizzle-orm';
 import { z } from 'zod';
@@ -148,7 +149,8 @@ export function verifySessionRequest(
  */
 export function createRequireAuthHook(metaDb: MetaDb) {
   return async function requireAuth(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const pathname = req.url.split('?')[0];
+    const rawPathname = req.url.split('?')[0];
+    const pathname = path.posix.normalize(rawPathname);
     if (pathname === '/api/auth' || pathname.startsWith('/api/auth/')) {
       return;
     }
@@ -278,10 +280,17 @@ export function registerAuthRoutes(
           error: 'Account already exists. Initial setup is permanently locked.',
         });
       }
-    } catch {
-      return reply.code(403).send({
-        error: 'Account already exists. Initial setup is permanently locked.',
-      });
+    } catch (err) {
+      const sqliteCode =
+        err && typeof err === 'object' && 'code' in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+      if (typeof sqliteCode === 'string' && sqliteCode.startsWith('SQLITE_CONSTRAINT')) {
+        return reply.code(403).send({
+          error: 'Account already exists. Initial setup is permanently locked.',
+        });
+      }
+      throw err;
     }
 
     const expiresAt = setSessionCookie(req, reply, createdToken, rememberMe);

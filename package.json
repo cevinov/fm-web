@@ -9,9 +9,11 @@
   ],
   "scripts": {
     "test": "npm --workspaces --if-present run test -- --run",
-    "build": "npm --workspace=@fm-web/engine run build && npm --workspaces --if-present run build",
+    "build": "npm --workspace=@fm-web/engine run build && npm --workspace=@fm-web/server run build && npm --workspace=@fm-web/web run build",
     "typecheck": "npm --workspaces --if-present run typecheck",
-    "dev": "npm --workspaces --if-present run dev",
-    "start": "npm --workspaces --if-present run start"
+    "dev:server": "npm --workspace=@fm-web/server run dev",
+    "dev:web": "npm --workspace=@fm-web/web run dev",
+    "dev": "trap 'kill 0' EXIT INT TERM; npm run dev:server & npm run dev:web & wait",
+    "start": "node apps/server/dist/index.js"
   }
 }

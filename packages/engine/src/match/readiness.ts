@@ -369,7 +369,8 @@ export function computeMatchReadiness(
           ? 1.0 + ((90 - condition) / 5) * 0.12
           : 1.12 + ((85 - condition) / 15) * 0.95;
     const fatigueRisk = 1.0 + Math.max(0, fatigue - 15) * 0.009;
-    const ageRisk = 1.0 + Math.max(0, player.age - 30) * 0.035;
+    const safeAge = clampNumber(player.age, 15, 45, 24);
+    const ageRisk = 1.0 + Math.max(0, safeAge - 30) * 0.035;
     const natFit = clampNumber(player.physical.naturalFitness, 1, 20, 10);
     const natFitRisk = 1.0 - ((natFit - 10) / 10) * 0.12;
 

@@ -180,7 +180,7 @@ interface MatchHubEntry {
   loopTimer: ReturnType<typeof setTimeout> | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
   committed: boolean;
-  commitPromise: Promise<MatchReport> | null;
+  commitPromise: Promise<MatchReport | null> | null;
   disposed: boolean;
 }
 
@@ -326,6 +326,7 @@ export class MatchHub {
   private readonly entries = new Map<string, MatchHubEntry>();
   private readonly pendingCreations = new Map<string, Promise<PreparedConnection>>();
   private readonly idleTimeoutMs: number;
+  private hubDisposed = false;
 
   constructor(
     private readonly metaDb: MetaDb,
@@ -339,7 +340,29 @@ export class MatchHub {
     return this.entries.has(`${saveId}:${fixtureId}`);
   }
 
+  public evictSave(saveId: string): void {
+    for (const entry of Array.from(this.entries.values())) {
+      if (entry.saveId !== saveId) continue;
+      entry.disposed = true;
+      entry.isPlaying = false;
+      this.clearLoopTimer(entry);
+      this.clearIdleTimer(entry);
+      for (const client of entry.clients) {
+        try {
+          client.close(1001, 'Save modified or deleted');
+        } catch {
+          // Best-effort socket shutdown
+        }
+      }
+      entry.clients.clear();
+      this.entries.delete(entry.key);
+    }
+  }
+
   public async prepareConnection(saveId: string, fixtureId: string): Promise<PreparedConnection> {
+    if (this.hubDisposed) {
+      return { kind: 'error', statusCode: 503, error: 'Server shutting down' };
+    }
     const key = `${saveId}:${fixtureId}`;
     const existing = this.entries.get(key);
     if (existing && !existing.disposed) {
@@ -370,7 +393,13 @@ export class MatchHub {
     saveId: string,
     fixtureId: string,
   ): Promise<PreparedConnection> {
+    if (this.hubDisposed) {
+      return { kind: 'error', statusCode: 503, error: 'Server shutting down' };
+    }
     return withSaveLock(this.config.dataDir, saveId, async (): Promise<PreparedConnection> => {
+      if (this.hubDisposed) {
+        return { kind: 'error', statusCode: 503, error: 'Server shutting down' };
+      }
       const existing = this.entries.get(key);
       if (existing && !existing.disposed) {
         this.clearIdleTimer(existing);
@@ -488,6 +517,9 @@ export class MatchHub {
         disposed: false,
       };
 
+      if (this.hubDisposed) {
+        return { kind: 'error', statusCode: 503, error: 'Server shutting down' };
+      }
       this.entries.set(key, entry);
       return { kind: 'active', entry };
     });
@@ -719,7 +751,7 @@ export class MatchHub {
           instructions: cmd.tactic.instructions,
           slots: cmd.tactic.slots,
           benchIds: cmd.tactic.benchIds,
-          familiarity: cmd.tactic.familiarity ?? currentTactic.familiarity,
+          familiarity: currentTactic.familiarity,
         };
         const res = entry.session.applyCommand({
           type: 'updateTactic',
@@ -1045,7 +1077,7 @@ export class MatchHub {
     return false;
   }
 
-  private commitFullTime(entry: MatchHubEntry): Promise<MatchReport> {
+  private commitFullTime(entry: MatchHubEntry): Promise<MatchReport | null> {
     if (entry.commitPromise) {
       return entry.commitPromise;
     }
@@ -1055,93 +1087,102 @@ export class MatchHub {
       return Promise.resolve(reportFallback);
     }
 
-    const promise = (async () => {
-      entry.isPlaying = false;
-      this.clearLoopTimer(entry);
-      this.clearIdleTimer(entry);
+    const promise = (async (): Promise<MatchReport | null> => {
+      try {
+        entry.isPlaying = false;
+        this.clearLoopTimer(entry);
+        this.clearIdleTimer(entry);
 
-      const finalReport = await withSaveLock(
-        this.config.dataDir,
-        entry.saveId,
-        async (): Promise<MatchReport> => {
-          if (entry.committed) {
-            return entry.session.getReport() ?? entry.session.runToFullTime();
-          }
-          if (!saveDbExists(this.config.dataDir, entry.saveId)) {
-            throw new Error(`Save database missing during full-time commit: ${entry.saveId}`);
-          }
+        const finalReport = await withSaveLock(
+          this.config.dataDir,
+          entry.saveId,
+          async (): Promise<MatchReport | null> => {
+            if (entry.disposed || this.hubDisposed) {
+              return null;
+            }
+            if (entry.committed) {
+              return entry.session.getReport() ?? entry.session.runToFullTime();
+            }
+            if (!saveDbExists(this.config.dataDir, entry.saveId)) {
+              throw new Error(`Save database missing during full-time commit: ${entry.saveId}`);
+            }
 
-          const world = loadWorldSnapshot(this.config.dataDir, entry.saveId);
-          const existingFixture = world.fixtures.find((f) => f.id === entry.fixtureId);
-          const existingReport = world.matchReports?.[entry.fixtureId];
+            const world = loadWorldSnapshot(this.config.dataDir, entry.saveId);
+            const existingFixture = world.fixtures.find((f) => f.id === entry.fixtureId);
+            const existingReport = world.matchReports?.[entry.fixtureId];
 
-          if (existingFixture?.status === 'PLAYED' && existingReport) {
-            entry.committed = true;
-            return existingReport;
-          }
+            if (existingFixture?.status === 'PLAYED' && existingReport) {
+              entry.committed = true;
+              return existingReport;
+            }
 
-          const report = entry.session.runToFullTime();
-          const applied = applyMatchReportToWorld(
-            world,
-            entry.fixtureId,
-            report,
-            entry.userClubId,
-          );
-
-          const homeClub = applied.world.clubs.find((c) => c.id === report.homeClubId);
-          if (homeClub) {
-            applied.world.fixtures = applied.world.fixtures.map((f) =>
-              f.id === entry.fixtureId && (f.attendance === undefined || f.attendance === null)
-                ? {
-                    ...f,
-                    attendance: Math.round(homeClub.stadiumCapacity * entry.attendanceRatio),
-                  }
-                : f,
+            const report = entry.session.runToFullTime();
+            const applied = applyMatchReportToWorld(
+              world,
+              entry.fixtureId,
+              report,
+              entry.userClubId,
             );
-          }
 
-          persistWorldChanges(this.config.dataDir, entry.saveId, applied.world);
+            const homeClub = applied.world.clubs.find((c) => c.id === report.homeClubId);
+            if (homeClub) {
+              applied.world.fixtures = applied.world.fixtures.map((f) =>
+                f.id === entry.fixtureId && (f.attendance === undefined || f.attendance === null)
+                  ? {
+                      ...f,
+                      attendance: Math.round(homeClub.stadiumCapacity * entry.attendanceRatio),
+                    }
+                  : f,
+              );
+            }
 
-          const now = Date.now();
-          this.metaDb.db
-            .update(metaSchema.saves)
-            .set({
-              seasonYear: applied.world.seasonYear,
-              currentDate: applied.world.currentDate,
-              updatedAt: now,
-              lastPlayedAt: now,
-            })
-            .where(eq(metaSchema.saves.id, entry.saveId))
-            .run();
+            persistWorldChanges(this.config.dataDir, entry.saveId, applied.world);
 
-          const label = `Post-Match: ${entry.clubMeta.homeClub.shortName} ${report.homeGoals}-${report.awayGoals} ${entry.clubMeta.awayClub.shortName}`;
-          await createCheckpoint(this.config.dataDir, entry.saveId, label, 'autosave');
+            const now = Date.now();
+            this.metaDb.db
+              .update(metaSchema.saves)
+              .set({
+                seasonYear: applied.world.seasonYear,
+                currentDate: applied.world.currentDate,
+                updatedAt: now,
+                lastPlayedAt: now,
+              })
+              .where(eq(metaSchema.saves.id, entry.saveId))
+              .run();
 
-          entry.committed = true;
-          return report;
-        },
-      );
+            const label = `Post-Match: ${entry.clubMeta.homeClub.shortName} ${report.homeGoals}-${report.awayGoals} ${entry.clubMeta.awayClub.shortName}`;
+            await createCheckpoint(this.config.dataDir, entry.saveId, label, 'autosave');
 
-      this.broadcast(entry, {
-        type: 'fullTime',
-        report: finalReport,
-        clubMeta: entry.clubMeta,
-      });
-      this.evictEntry(entry);
-      return finalReport;
+            entry.committed = true;
+            return report;
+          },
+        );
+
+        if (!finalReport || entry.disposed || this.hubDisposed) {
+          return finalReport;
+        }
+
+        this.broadcast(entry, {
+          type: 'fullTime',
+          report: finalReport,
+          clubMeta: entry.clubMeta,
+        });
+        this.evictEntry(entry);
+        return finalReport;
+      } catch (err) {
+        entry.commitPromise = null;
+        const message = err instanceof Error ? err.message : 'Failed to commit match result';
+        this.broadcast(entry, { type: 'error', error: message, code: 'COMMIT_FAILED' });
+        return null;
+      }
     })();
 
     entry.commitPromise = promise;
-    promise.catch((err) => {
-      entry.commitPromise = null;
-      const message = err instanceof Error ? err.message : 'Failed to commit match result';
-      this.broadcast(entry, { type: 'error', error: message, code: 'COMMIT_FAILED' });
-    });
-
     return promise;
   }
 
   public stopTimersAndCloseSockets(): void {
+    this.hubDisposed = true;
     for (const entry of Array.from(this.entries.values())) {
       entry.disposed = true;
       entry.isPlaying = false;

@@ -626,4 +626,49 @@ describe('AI Match Resolver Calibration & Season Promotion/Relegation', () => {
     }
     expect(sawGkFallbackSub).toBe(true);
   });
+
+  it('uses distinct playoff RNG fork salts for ENG and ESP and halts advanceOneDay on overdue user fixtures', () => {
+    const world = generateStarterWorld(88, 2025);
+    const userClub = world.clubs.find((c) => c.slotKey === 'eng-t1-01')!;
+
+    // 1. Overdue user fixture must halt with USER_MATCH and remain SCHEDULED (never AI-simulated)
+    const firstUserFix = world.fixtures
+      .filter((f) => f.homeClubId === userClub.id || f.awayClubId === userClub.id)
+      .sort((a, b) => a.date.localeCompare(b.date))[0];
+    const overdueWorld = {
+      ...world,
+      currentDate: '2025-08-20',
+      fixtures: world.fixtures.map((f) =>
+        f.id === firstUserFix.id ? { ...f, date: '2025-08-16', status: 'SCHEDULED' as const } : f,
+      ),
+    };
+    const dayRes = advanceOneDay(overdueWorld, userClub.id, createRng(55));
+    expect(dayRes.stopReason).toBe('USER_MATCH');
+    const userFixAfter = dayRes.world.fixtures.find((f) => f.id === firstUserFix.id)!;
+    expect(userFixAfter.status).toBe('SCHEDULED');
+
+    // 2. rolloverSeason forks distinct RNG salts for ENG vs ESP (and all other nations)
+    const playedWorld = {
+      ...world,
+      fixtures: world.fixtures.map((f, idx) => ({
+        ...f,
+        status: 'PLAYED' as const,
+        homeGoals: (idx % 3) + 1,
+        awayGoals: idx % 2,
+      })),
+    };
+    const baseRng = createRng(12345);
+    const forkSalts: number[] = [];
+    const spyingRng = {
+      ...baseRng,
+      fork(salt: number) {
+        forkSalts.push(salt);
+        return baseRng.fork(salt);
+      },
+    };
+    rolloverSeason(playedWorld, spyingRng);
+    // All forked salts (nation playoffs + league scheduling) must be unique (no ENG/ESP collision)
+    expect(forkSalts.length).toBeGreaterThanOrEqual(15);
+    expect(new Set(forkSalts).size).toBe(forkSalts.length);
+  });
 });

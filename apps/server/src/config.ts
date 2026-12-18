@@ -6,6 +6,7 @@ export const DEFAULT_CURRENCY = 'USD' as const;
 export const DEFAULT_LANGUAGE = 'EN' as const;
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_DATA_DIR = path.resolve(MODULE_DIR, '../../../data');
 const DEFAULT_WEB_DIST_DIR = path.resolve(MODULE_DIR, '../../web/dist');
 
 export interface ServerConfig {
@@ -35,7 +36,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
         : DEFAULT_PORT;
 
   const dataDir = path.resolve(
-    overrides.dataDir ?? process.env.DATA_DIR ?? path.resolve(process.cwd(), 'data'),
+    overrides.dataDir ?? (process.env.DATA_DIR?.trim() || DEFAULT_DATA_DIR),
   );
 
   let webDistDir: string | null;

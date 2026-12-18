@@ -390,6 +390,16 @@ export function TacticsPage({
   const [inspectedSlotIndex, setInspectedSlotIndex] = useState<number>(0);
   const [instructionTab, setInstructionTab] = useState<InstructionTab>('possession');
   const [savedFeedback, setSavedFeedback] = useState(false);
+  const savedFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedFeedbackTimerRef.current !== null) {
+        clearTimeout(savedFeedbackTimerRef.current);
+        savedFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const playerMap = useMemo(() => new Map(squad.map((p) => [p.id, p])), [squad]);
 
@@ -567,8 +577,14 @@ export function TacticsPage({
     } else {
       await storeSaveTactic(payload);
     }
+    if (savedFeedbackTimerRef.current !== null) {
+      clearTimeout(savedFeedbackTimerRef.current);
+    }
     setSavedFeedback(true);
-    setTimeout(() => setSavedFeedback(false), 2200);
+    savedFeedbackTimerRef.current = setTimeout(() => {
+      savedFeedbackTimerRef.current = null;
+      setSavedFeedback(false);
+    }, 2200);
   };
 
   const isSelected = (candidate: SwapSelection): boolean => {

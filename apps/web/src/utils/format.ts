@@ -2,7 +2,7 @@
 export function formatUsd(amount: number): string {
   const sign = amount < 0 ? '-' : '';
   const abs = Math.abs(amount);
-  if (abs >= 1_000_000) {
+  if (abs >= 999_500) {
     return `${sign}$${(abs / 1_000_000).toFixed(1)}M`;
   }
   if (abs >= 1_000) {

@@ -476,7 +476,7 @@ export class LiveMatchSession {
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       a.minutesPlayed += minuteFraction;
       if (a.actionCooldown > 0) a.actionCooldown--;
       if (a.tackleCooldown > 0) a.tackleCooldown--;
@@ -1029,7 +1029,7 @@ export class LiveMatchSession {
     const activeAttackingSide = this.ball.ownerSide ?? this.ball.lastTouchSide ?? 'home';
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       const isCarrier = a.clubSide === this.ball.ownerSide && a.playerId === this.ball.ownerPlayerId;
       const dbx = a.x - this.ball.x;
       const dby = a.y - this.ball.y;
@@ -1092,7 +1092,7 @@ export class LiveMatchSession {
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       steerAgent(a, DT, false, false);
     }
 
@@ -2048,7 +2048,7 @@ export class LiveMatchSession {
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       if (canIgnorePasser && a.clubSide === this.ball.passerSide && a.playerId === this.ball.passerId) {
         continue;
       }
@@ -2243,7 +2243,7 @@ export class LiveMatchSession {
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       const startNormX = a.clubSide === 'home' ? a.baseSlotX * 0.48 : 1 - a.baseSlotX * 0.48;
       const startNormY = a.clubSide === 'home' ? a.baseSlotY : 1 - a.baseSlotY;
       a.x = clampPitchX(startNormX * PITCH_LENGTH);
@@ -2266,7 +2266,7 @@ export class LiveMatchSession {
   private moveAgentsTowardKickoff(): void {
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       const normX = a.clubSide === 'home' ? a.baseSlotX * 0.48 : 1 - a.baseSlotX * 0.48;
       const normY = a.clubSide === 'home' ? a.baseSlotY : 1 - a.baseSlotY;
       a.targetX = clampPitchX(normX * PITCH_LENGTH);
@@ -2285,7 +2285,7 @@ export class LiveMatchSession {
     const taker = this.findCornerTaker(attackingSide);
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       if (taker && a.playerId === taker.playerId) {
         a.targetX = cx;
         a.targetY = cy;
@@ -2319,7 +2319,7 @@ export class LiveMatchSession {
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       if (taker && a.playerId === taker.playerId) {
         a.targetX = penX + (attackingSide === 'home' ? -1.2 : 1.2);
         a.targetY = GOAL_Y_CENTER;
@@ -2535,7 +2535,9 @@ export class LiveMatchSession {
     taker.shotsOnTarget++;
     this.stats[side].shotsOnTarget++;
 
-    const scoreProb = clampNumber(0.86 + (penSkill - 10) * 0.01 - (gkSaveSkill - 10) * 0.012, 0.65, 0.94);
+    const scoreProb = gk
+      ? clampNumber(0.86 + (penSkill - 10) * 0.01 - (gkSaveSkill - 10) * 0.012, 0.65, 0.94)
+      : clampNumber(0.95 + (penSkill - 10) * 0.005, 0.92, 0.99);
     if (this.rng.next() < scoreProb) {
       this.ball.x = side === 'home' ? PITCH_LENGTH : 0;
       this.ball.y = this.rng.float(GOAL_Y_MIN + 0.3, GOAL_Y_MAX - 0.3);
@@ -2568,6 +2570,33 @@ export class LiveMatchSession {
       const cornerY = this.rng.next() < 0.5 ? 0.5 : PITCH_WIDTH - 0.5;
       this.stats[side].corners++;
       this.restart = { kind: 'CORNER', side, x: cornerX, y: cornerY, timer: 10 };
+    } else {
+      taker.penaltiesMissed++;
+      taker.bigChancesMissed++;
+      const outX = side === 'home' ? PITCH_LENGTH : 0;
+      this.ball.x = outX;
+      this.ball.y = this.rng.next() < 0.5 ? GOAL_Y_MIN : GOAL_Y_MAX;
+      this.emitEvent(tickEvents, side, 'WOODWORK', 'key', {
+        playerId: taker.playerId,
+        xg: penXg,
+        x: round1(penX),
+        y: GOAL_Y_CENTER,
+        text: `WOODWORK! ${taker.name}'s spot-kick rattles the frame of the unguarded goal!`,
+      });
+      this.emitEvent(tickEvents, side, 'PENALTY_MISSED', 'key', {
+        playerId: taker.playerId,
+        xg: penXg,
+        x: round1(penX),
+        y: GOAL_Y_CENTER,
+        text: `PENALTY MISSED! ${taker.name} fails to convert from twelve yards!`,
+      });
+      this.restart = {
+        kind: 'GOAL_KICK',
+        side: oppSide,
+        x: oppSide === 'home' ? 5.5 : PITCH_LENGTH - 5.5,
+        y: GOAL_Y_CENTER,
+        timer: 10,
+      };
     }
   }
 
@@ -2687,7 +2716,7 @@ export class LiveMatchSession {
     const baseMinuteProb = 0.00008;
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       const condPenalty = a.condition < 72 ? 1.6 : 1.0;
       const prob = baseMinuteProb * a.liveReadiness.injuryRiskMultiplier * condPenalty;
       if (this.rng.next() < prob) {
@@ -2857,7 +2886,7 @@ export class LiveMatchSession {
     const playerFrames: MatchPlayerFrame[] = [];
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.onPitch) continue;
+      if (!a.onPitch || a.liveKnockSeverity >= 2) continue;
       playerFrames.push(
         toPlayerFrame(a, this.ball.ownerPlayerId, this.ball.ownerSide, this.computeAgentRating(a)),
       );

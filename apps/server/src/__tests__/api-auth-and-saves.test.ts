@@ -3,8 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import type WebSocket from 'ws';
 import { buildApp } from '../app.js';
+import { loadConfig } from '../config.js';
+import { openMetaDb } from '../db/meta-db.js';
 import { closeSaveDbHandles, loadWorldSnapshot, persistWorldChanges } from '../db/save-db.js';
+import { MatchHub } from '../ws/match-ws.js';
 
 const SAMPLE_EAFC_CSV = [
   'long_name,short_name,player_positions,overall,potential,age,club_name,league_name,nationality_name,value_eur,wage_eur,club_jersey_number,pace,shooting,passing,dribbling,defending,physic',
@@ -559,6 +563,139 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       db.close();
       expect(row.season_year).toBe(2026);
       expect(row.current_date).toBe('2026-08-01');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('normalizes dot-segments in auth guard, validates tactic slotIndex/GK/familiarity, and evicts MatchHub sessions on save mutation', async () => {
+    const app = await buildApp({ port: 0, dataDir: tmpDir });
+    try {
+      // Dot-segment normalization: /api/auth/../saves must never bypass auth
+      const dotBypass = await app.inject({ method: 'GET', url: '/api/auth/../saves' });
+      expect([401, 404]).toContain(dotBypass.statusCode);
+      expect(dotBypass.statusCode).toBe(401);
+
+      const doubleSlashApi = await app.inject({ method: 'GET', url: '//api/saves' });
+      expect(doubleSlashApi.statusCode).toBe(401);
+
+      const setup = await app.inject({
+        method: 'POST',
+        url: '/api/auth/setup',
+        payload: { username: 'boss', password: 'strong-password-123' },
+      });
+      const cookie = extractCookiePair(setup.headers['set-cookie']);
+
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/saves',
+        headers: { cookie },
+        payload: { name: 'Validation Test', managerName: 'Alex', clubSlotKey: 'eng-t1-01', seed: 19 },
+      });
+      expect(created.statusCode).toBe(201);
+      const { saveId } = created.json();
+
+      const squadRes = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${saveId}/squad`,
+        headers: { cookie },
+      });
+      const { tactic } = squadRes.json();
+
+      // Reject duplicate slotIndex
+      const dupSlotIdxTactic = {
+        ...tactic,
+        slots: tactic.slots.map((s: Record<string, unknown>, idx: number) =>
+          idx === 1 ? { ...s, slotIndex: 0 } : s,
+        ),
+      };
+      const dupRes = await app.inject({
+        method: 'PUT',
+        url: `/api/saves/${saveId}/tactics`,
+        headers: { cookie },
+        payload: dupSlotIdxTactic,
+      });
+      expect(dupRes.statusCode).toBe(400);
+
+      // Reject 0 GKs
+      const noGkTactic = {
+        ...tactic,
+        slots: tactic.slots.map((s: Record<string, unknown>) =>
+          s.position === 'GK' ? { ...s, position: 'DC', role: 'CENTRAL_DEFENDER' } : s,
+        ),
+      };
+      const noGkRes = await app.inject({
+        method: 'PUT',
+        url: `/api/saves/${saveId}/tactics`,
+        headers: { cookie },
+        payload: noGkTactic,
+      });
+      expect(noGkRes.statusCode).toBe(400);
+
+      // Reject 2 GKs
+      const twoGkTactic = {
+        ...tactic,
+        slots: tactic.slots.map((s: Record<string, unknown>, idx: number) =>
+          idx === 1 ? { ...s, position: 'GK', role: 'SWEEPER_KEEPER' } : s,
+        ),
+      };
+      const twoGkRes = await app.inject({
+        method: 'PUT',
+        url: `/api/saves/${saveId}/tactics`,
+        headers: { cookie },
+        payload: twoGkTactic,
+      });
+      expect(twoGkRes.statusCode).toBe(400);
+
+      // Server preserves server-owned familiarity instead of trusting arbitrary client override
+      const spoofedFamiliarityRes = await app.inject({
+        method: 'PUT',
+        url: `/api/saves/${saveId}/tactics`,
+        headers: { cookie },
+        payload: { ...tactic, familiarity: 100 },
+      });
+      expect(spoofedFamiliarityRes.statusCode).toBe(200);
+      expect(spoofedFamiliarityRes.json().tactic.familiarity).toBe(tactic.familiarity);
+
+      // Direct MatchHub.evictSave & stopTimersAndCloseSockets verification (non-loopback)
+      const dash = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${saveId}/dashboard`,
+        headers: { cookie },
+      });
+      const fixtureId = dash.json().nextFixture.id as string;
+
+      const metaDb = openMetaDb(tmpDir);
+      try {
+        const hub = new MatchHub(metaDb, loadConfig({ dataDir: tmpDir }));
+        const prepared = await hub.prepareConnection(saveId, fixtureId);
+        expect(prepared.kind).toBe('active');
+        if (prepared.kind !== 'active') return;
+
+        const closedCalls: Array<{ code: number; reason: string }> = [];
+        const mockSocket = {
+          readyState: 1,
+          on: () => {},
+          send: () => {},
+          close: (code: number, reason: string) => {
+            closedCalls.push({ code, reason });
+          },
+        } as unknown as WebSocket;
+
+        hub.attachSocket(prepared.entry, mockSocket);
+        expect(hub.hasSession(saveId, fixtureId)).toBe(true);
+
+        hub.evictSave(saveId);
+        expect(hub.hasSession(saveId, fixtureId)).toBe(false);
+        expect(closedCalls).toHaveLength(1);
+        expect(closedCalls[0].code).toBe(1001);
+
+        hub.stopTimersAndCloseSockets();
+        const afterDispose = await hub.prepareConnection(saveId, fixtureId);
+        expect(afterDispose).toMatchObject({ kind: 'error', statusCode: 503 });
+      } finally {
+        metaDb.close();
+      }
     } finally {
       await app.close();
     }

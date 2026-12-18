@@ -146,11 +146,11 @@ function AttributeTableCard({
                   {row.label}
                 </span>
                 {highlight === 'key' ? (
-                  <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-bold uppercase text-emerald-300">
+                  <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold uppercase text-emerald-300">
                     Key
                   </span>
                 ) : highlight === 'secondary' ? (
-                  <span className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] font-bold uppercase text-sky-300">
+                  <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-bold uppercase text-sky-300">
                     Sec
                   </span>
                 ) : null}

@@ -384,6 +384,9 @@ export function MatchDayPage({
   const [returningToInbox, setReturningToInbox] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const wsFactoryRef = useRef(wsFactory);
+  wsFactoryRef.current = wsFactory;
+  const prevMatchKeyRef = useRef<string>(`${saveId ?? ''}:${fixtureId ?? ''}`);
   const audioRef = useRef<MatchAudioEngine | null>(null);
   const playedAudioIdsRef = useRef<Set<string>>(new Set());
   const audioPrimedRef = useRef(false);
@@ -422,6 +425,40 @@ export function MatchDayPage({
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
   useEffect(() => {
+    const matchKey = `${saveId ?? ''}:${fixtureId ?? ''}`;
+    if (prevMatchKeyRef.current !== matchKey) {
+      prevMatchKeyRef.current = matchKey;
+      setSnapshot(null);
+      setClubMeta(null);
+      setLatestFrame(null);
+      setIsPlaying(false);
+      setSpeed(1);
+      setHighlightMode('key');
+      setHighlightActive(false);
+      setPhase('PRE_MATCH');
+      setMinute(0);
+      setAddedTime(0);
+      setHomeGoals(0);
+      setAwayGoals(0);
+      setStats(null);
+      setEvents([]);
+      setMomentumTimeline([]);
+      setPlayerRatings({});
+      setFullTimeReport(null);
+      setConnectionState('connecting');
+      setConnectionError(null);
+      setLastCommandError(null);
+      setCommandNotice(null);
+      setPreMatchTalkHandled(false);
+      setHalfTimeTalkHandled(false);
+      setReturningToInbox(false);
+      phaseRef.current = 'PRE_MATCH';
+      lastOwnerIdRef.current = null;
+      fullTimeCommittedRef.current = false;
+      reconnectAttemptRef.current = 0;
+      pendingTeamTalkPhaseRef.current = null;
+    }
+
     if (!saveId || !fixtureId) return;
 
     let unmounted = false;
@@ -437,7 +474,7 @@ export function MatchDayPage({
 
       let socket: WebSocket;
       try {
-        socket = wsFactory ? wsFactory(url) : new WebSocket(url);
+        socket = wsFactoryRef.current ? wsFactoryRef.current(url) : new WebSocket(url);
       } catch (err) {
         setConnectionState('error');
         setConnectionError(err instanceof Error ? err.message : 'Unable to open WebSocket');
@@ -638,7 +675,7 @@ export function MatchDayPage({
         }
       }
     };
-  }, [saveId, fixtureId, wsFactory, reconnectNonce, playAudioForNewEvents]);
+  }, [saveId, fixtureId, reconnectNonce, playAudioForNewEvents]);
 
   const sendCommand = useCallback((cmd: ClientMatchCommand): boolean => {
     audioRef.current?.unlock();

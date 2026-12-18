@@ -247,15 +247,17 @@ function resolvePenaltyShootoutWinner(
   };
 
   const edge = (penScore(squadA) - penScore(squadB)) * 0.03;
+  const probA = Math.max(0.55, Math.min(0.88, 0.75 + edge));
+  const probB = Math.max(0.55, Math.min(0.88, 0.75 - edge));
   let scoreA = 0;
   let scoreB = 0;
   for (let round = 0; round < 5; round++) {
-    if (rng.next() < Math.max(0.55, Math.min(0.88, 0.75 + edge))) scoreA++;
-    if (rng.next() < Math.max(0.55, Math.min(0.88, 0.75 - edge))) scoreB++;
+    if (rng.next() < probA) scoreA++;
+    if (rng.next() < probB) scoreB++;
   }
   while (scoreA === scoreB) {
-    const aHit = rng.next() < 0.75 + edge;
-    const bHit = rng.next() < 0.75 - edge;
+    const aHit = rng.next() < probA;
+    const bHit = rng.next() < probB;
     if (aHit && !bHit) return clubAId;
     if (bHit && !aHit) return clubBId;
   }
@@ -469,6 +471,15 @@ function resolveTier2PromotionPlayoffWinner(
   return pool[0];
 }
 
+function hashNationSalt(code: string, nationIndex: number, phaseOffset: number): number {
+  let h = (2166136261 ^ phaseOffset ^ Math.imul(nationIndex + 1, 2654435761)) >>> 0;
+  for (let i = 0; i < code.length; i++) {
+    h ^= code.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h & 0x7fffffff;
+}
+
 /**
  * Executes end-of-season promotion/relegation rules (including playoffs via `resolveBackgroundMatch`),
  * swaps `club.leagueId`, archives season summaries, ages players +1 year, resets seasonal stats,
@@ -496,7 +507,8 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
   const relegations: SeasonClubTransfer[] = [];
   const leagueWinners: Record<string, string> = {};
 
-  for (const nation of world.nations) {
+  for (let nationIdx = 0; nationIdx < world.nations.length; nationIdx++) {
+    const nation = world.nations[nationIdx];
     const t1 = world.leagues.find((l) => l.nationId === nation.id && l.tier === 1);
     const t2 = world.leagues.find((l) => l.nationId === nation.id && l.tier === 2);
     if (!t1 || !t2) continue;
@@ -527,7 +539,7 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
         clubsById,
         playersByClub,
         world.tactics,
-        rng.fork(100 + nation.code.charCodeAt(0)),
+        rng.fork(hashNationSalt(nation.code, nationIdx, 100)),
       );
       promotedSet.add(poWinner);
     } else if (t1.relegationPlayoffSpots >= 1 && t2PoContenders.length > 0) {
@@ -539,7 +551,7 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
         clubsById,
         playersByClub,
         world.tactics,
-        rng.fork(200 + nation.code.charCodeAt(0)),
+        rng.fork(hashNationSalt(nation.code, nationIdx, 200)),
       );
       if (t1DefenderId && t2ChallengerId) {
         const tieWinner = playKnockoutTie(
@@ -550,7 +562,7 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
           clubsById,
           playersByClub,
           world.tactics,
-          rng.fork(300 + nation.code.charCodeAt(0)),
+          rng.fork(hashNationSalt(nation.code, nationIdx, 300)),
         );
         if (tieWinner === t2ChallengerId) {
           promotedSet.add(t2ChallengerId);

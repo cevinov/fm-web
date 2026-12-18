@@ -23,11 +23,12 @@ declare module 'fastify' {
 }
 
 function isApiOrWsPath(urlPath: string): boolean {
+  const pathname = path.posix.normalize(urlPath);
   return (
-    urlPath === '/api' ||
-    urlPath.startsWith('/api/') ||
-    urlPath === '/ws' ||
-    urlPath.startsWith('/ws/')
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/ws' ||
+    pathname.startsWith('/ws/')
   );
 }
 
@@ -88,10 +89,12 @@ export async function buildApp(
   }));
 
   registerAuthRoutes(app, metaDb, config);
+  const { matchHub } = registerMatchWsRoutes(app, metaDb, config);
   registerPackRoutes(app, metaDb, config);
-  registerSaveRoutes(app, metaDb, config);
+  registerSaveRoutes(app, metaDb, config, {
+    onSaveMutated: (saveId) => matchHub.evictSave(saveId),
+  });
   registerGameRoutes(app, metaDb, config);
-  registerMatchWsRoutes(app, metaDb, config);
 
   const webDistDir = config.webDistDir;
   if (webDistDir && fs.existsSync(webDistDir) && fs.statSync(webDistDir).isDirectory()) {

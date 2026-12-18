@@ -43,6 +43,10 @@ const createCheckpointSchema = z.object({
   kind: z.enum(['manual', 'autosave']).optional().default('manual'),
 });
 
+export interface RegisterSaveRoutesOptions {
+  onSaveMutated?: (saveId: string) => void;
+}
+
 /**
  * Registers career save management and checkpoint REST routes (`/api/saves/*`).
  */
@@ -50,6 +54,7 @@ export function registerSaveRoutes(
   app: FastifyInstance,
   metaDb: MetaDb,
   config: ServerConfig,
+  options: RegisterSaveRoutesOptions = {},
 ): void {
   app.get('/api/saves', async () => {
     const rows = metaDb.db
@@ -139,7 +144,12 @@ export function registerSaveRoutes(
       lastPlayedAt: now,
     };
 
-    metaDb.db.insert(metaSchema.saves).values(saveRow).run();
+    try {
+      metaDb.db.insert(metaSchema.saves).values(saveRow).run();
+    } catch (err) {
+      deleteSaveFiles(config.dataDir, saveId);
+      throw err;
+    }
 
     return reply.code(201).send({
       saveId,
@@ -163,6 +173,7 @@ export function registerSaveRoutes(
         return reply.code(404).send({ error: 'Save not found' });
       }
 
+      options.onSaveMutated?.(safeSaveId);
       deleteSaveFiles(config.dataDir, safeSaveId);
       metaDb.db.delete(metaSchema.saves).where(eq(metaSchema.saves.id, safeSaveId)).run();
 
@@ -224,6 +235,7 @@ export function registerSaveRoutes(
         return reply.code(404).send({ error: 'Checkpoint not found' });
       }
 
+      options.onSaveMutated?.(safeSaveId);
       await restoreCheckpoint(config.dataDir, safeSaveId, safeCpId);
       const summary = getRestoredSaveSummary(config.dataDir, safeSaveId);
       const now = Date.now();

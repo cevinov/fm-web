@@ -242,17 +242,7 @@ export function PackManagerPanel({
           <ul className="divide-y divide-[#1e283b] rounded border border-[#243045] bg-[#0b0f17]">
             {packs.map((pack) => {
               const isSelected = selectedPackId === pack.id;
-              const handleDeletePack = async (packId: string) => {
-    const deleted = await deletePack(packId);
-    if (deleted) {
-      if (uploadResult?.packId === packId) {
-        setUploadResult(null);
-      }
-      onPackDeleted?.(packId);
-    }
-  };
-
-  return (
+              return (
                 <li
                   key={pack.id}
                   className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"

@@ -79,7 +79,33 @@ export const updateTacticSchema = z.object({
     'VERY_ATTACKING',
   ]),
   instructions: teamInstructionsSchema,
-  slots: z.array(tacticSlotSchema).length(11),
+  slots: z
+    .array(tacticSlotSchema)
+    .length(11)
+    .superRefine((slots, ctx) => {
+      const seenIndices = new Set<number>();
+      let gkCount = 0;
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
+        if (seenIndices.has(slot.slotIndex)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [i, 'slotIndex'],
+            message: `Duplicate slotIndex ${slot.slotIndex}; slots must have unique indices 0..10`,
+          });
+        }
+        seenIndices.add(slot.slotIndex);
+        if (slot.position === 'GK') {
+          gkCount++;
+        }
+      }
+      if (gkCount !== 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Tactic must contain exactly 1 GK slot (found ${gkCount})`,
+        });
+      }
+    }),
   benchIds: z.array(z.string().min(1).max(128)).max(9),
   familiarity: z.number().min(0).max(100).optional(),
 });

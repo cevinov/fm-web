@@ -456,7 +456,21 @@ export function saveUserClubTactic(
     );
 
     const seenPlayers = new Set<string>();
+    const seenSlotIndices = new Set<number>();
+    let gkCount = 0;
     for (const slot of input.slots) {
+      if (
+        !Number.isInteger(slot.slotIndex) ||
+        slot.slotIndex < 0 ||
+        slot.slotIndex > 10 ||
+        seenSlotIndices.has(slot.slotIndex)
+      ) {
+        return { ok: false, error: `Invalid or duplicate slotIndex ${slot.slotIndex} in lineup.` };
+      }
+      seenSlotIndices.add(slot.slotIndex);
+      if (slot.position === 'GK') {
+        gkCount++;
+      }
       if (!clubPlayerIds.has(slot.playerId)) {
         return { ok: false, error: `Player ${slot.playerId} does not belong to user club.` };
       }
@@ -464,6 +478,9 @@ export function saveUserClubTactic(
         return { ok: false, error: `Duplicate starter player ${slot.playerId} in lineup.` };
       }
       seenPlayers.add(slot.playerId);
+    }
+    if (gkCount !== 1) {
+      return { ok: false, error: `Tactic must contain exactly 1 GK slot (found ${gkCount}).` };
     }
 
     for (const benchId of input.benchIds) {
@@ -480,6 +497,11 @@ export function saveUserClubTactic(
       .prepare('SELECT id, familiarity FROM tactics WHERE tactic_key = ?')
       .get(userClubId) as { id: string; familiarity: number } | undefined;
 
+    const rawFamiliarity = existingRow?.familiarity ?? 75;
+    const serverFamiliarity = Number.isFinite(rawFamiliarity)
+      ? Math.max(0, Math.min(100, rawFamiliarity))
+      : 75;
+
     const savedTactic: Tactic = {
       id: input.id || existingRow?.id || `tactic-${userClubId}-default`,
       clubId: userClubId,
@@ -489,7 +511,7 @@ export function saveUserClubTactic(
       instructions: input.instructions,
       slots: input.slots,
       benchIds: input.benchIds,
-      familiarity: input.familiarity ?? existingRow?.familiarity ?? 75,
+      familiarity: serverFamiliarity,
     };
 
     const tx = sqlite.transaction(() => {

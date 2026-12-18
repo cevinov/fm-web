@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { eq, gte, and } from 'drizzle-orm';
 import { createDefaultTactic, generateStarterWorld } from '@fm-web/engine';
@@ -54,6 +55,37 @@ describe('Server Config & Meta DB', () => {
     } finally {
       if (prevPort !== undefined) {
         process.env.PORT = prevPort;
+      }
+    }
+  });
+
+  it('resolves default dataDir to <repo>/data regardless of process.cwd() while honoring DATA_DIR and overrides', () => {
+    const prevCwd = process.cwd();
+    const prevDataDir = process.env.DATA_DIR;
+    const expectedRepoDataDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../../../data',
+    );
+    delete process.env.DATA_DIR;
+    try {
+      const fromRepo = loadConfig();
+      expect(fromRepo.dataDir).toBe(expectedRepoDataDir);
+
+      process.chdir(tmpDir);
+      const fromOtherCwd = loadConfig();
+      expect(fromOtherCwd.dataDir).toBe(expectedRepoDataDir);
+
+      process.env.DATA_DIR = path.join(tmpDir, 'env-data');
+      expect(loadConfig().dataDir).toBe(path.resolve(tmpDir, 'env-data'));
+      expect(loadConfig({ dataDir: path.join(tmpDir, 'override-data') }).dataDir).toBe(
+        path.resolve(tmpDir, 'override-data'),
+      );
+    } finally {
+      process.chdir(prevCwd);
+      if (prevDataDir !== undefined) {
+        process.env.DATA_DIR = prevDataDir;
+      } else {
+        delete process.env.DATA_DIR;
       }
     }
   });

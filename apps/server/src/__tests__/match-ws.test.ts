@@ -747,4 +747,78 @@ describe('Live Match WebSocket Host & Static SPA Hosting', () => {
       fs.rmSync(webDistDir, { recursive: true, force: true });
     }
   });
+
+  it('evicts live MatchHub sessions and closes active sockets with 1001 on checkpoint restore and save deletion', async () => {
+    const app = await buildApp({ port: 0, dataDir: tmpDir });
+    try {
+      const addr = await app.listen({ port: 0, host: '127.0.0.1' });
+      const wsBase = addr.replace('http://', 'ws://');
+
+      const setup = await app.inject({
+        method: 'POST',
+        url: '/api/auth/setup',
+        payload: { username: 'boss', password: 'strong-password-123' },
+      });
+      const cookie = extractCookiePair(setup.headers['set-cookie']);
+
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/saves',
+        headers: { cookie },
+        payload: { name: 'Evict Test', managerName: 'Alex', clubSlotKey: 'eng-t1-01', seed: 44 },
+      });
+      const { saveId } = created.json();
+      const dash = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${saveId}/dashboard`,
+        headers: { cookie },
+      });
+      const fixtureId = dash.json().nextFixture.id as string;
+
+      const cpRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/checkpoints`,
+        headers: { cookie },
+        payload: { label: 'Before Kickoff' },
+      });
+      const cpId = cpRes.json().checkpoint.id as string;
+
+      const ws1 = new WebSocket(`${wsBase}/ws/match/${saveId}/${fixtureId}`, { headers: { cookie } });
+      await waitForNextMessage(ws1);
+      ws1.send(JSON.stringify({ type: 'speed', speed: 8 }));
+      ws1.send(JSON.stringify({ type: 'play' }));
+      await new Promise((r) => setTimeout(r, 150));
+
+      const closeCodeOnRestore = new Promise<number>((resolve) => {
+        ws1.once('close', (code) => resolve(code));
+      });
+      const restoreRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/checkpoints/${cpId}/restore`,
+        headers: { cookie },
+      });
+      expect(restoreRes.statusCode).toBe(200);
+      expect(await closeCodeOnRestore).toBe(1001);
+
+      // Reconnecting after restore yields a fresh tick-0 session
+      const ws2 = new WebSocket(`${wsBase}/ws/match/${saveId}/${fixtureId}`, { headers: { cookie } });
+      const freshSnap = await waitForNextMessage<{ type: string; snapshot: { tick: number } }>(ws2);
+      expect(freshSnap.type).toBe('snapshot');
+      expect(freshSnap.snapshot.tick).toBe(0);
+
+      // Deleting save closes active socket with 1001
+      const closeCodeOnDelete = new Promise<number>((resolve) => {
+        ws2.once('close', (code) => resolve(code));
+      });
+      const delRes = await app.inject({
+        method: 'DELETE',
+        url: `/api/saves/${saveId}`,
+        headers: { cookie },
+      });
+      expect(delRes.statusCode).toBe(200);
+      expect(await closeCodeOnDelete).toBe(1001);
+    } finally {
+      await app.close();
+    }
+  });
 });

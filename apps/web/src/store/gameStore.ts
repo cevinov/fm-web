@@ -558,19 +558,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     try {
       const res = await apiClient.getSquad(saveId, clubId);
       const isUserClub = !clubId || res.clubId === get().dashboard?.club.id;
-      set((s) => ({
-        squadPlayers: res.players,
-        squadClub: res.club,
-        squadTactic: res.tactic,
-        squadLoading: false,
-        dashboard:
-          isUserClub && s.dashboard
-            ? {
-                ...s.dashboard,
-                tactic: res.tactic,
-              }
-            : s.dashboard,
-      }));
+      set((s) => {
+        const refreshedProfile = s.selectedPlayerId
+          ? res.players.find((p) => p.id === s.selectedPlayerId)
+          : undefined;
+        return {
+          squadPlayers: res.players,
+          squadClub: res.club,
+          squadTactic: res.tactic,
+          squadLoading: false,
+          selectedPlayerProfile: refreshedProfile ?? s.selectedPlayerProfile,
+          selectedPlayerClub: refreshedProfile ? res.club : s.selectedPlayerClub,
+          dashboard:
+            isUserClub && s.dashboard
+              ? {
+                  ...s.dashboard,
+                  tactic: res.tactic,
+                }
+              : s.dashboard,
+        };
+      });
     } catch (err) {
       const msg = handleSessionError(err, set);
       set({
@@ -693,6 +700,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           statusBanner: {
             kind: 'success',
             text: `Season ${res.seasonYear}/${String(res.seasonYear + 1).slice(-2)} initialized.`,
+          },
+        });
+      } else if (res.stopReason === 'SEASON_COMPLETE') {
+        set({
+          isContinuing: false,
+          activeTab: 'inbox',
+          statusBanner: {
+            kind: 'success',
+            text: `Season ${res.seasonYear}/${String(res.seasonYear + 1).slice(-2)} complete! Review standings and continue to roll over.`,
           },
         });
       } else if (res.stopReason === 'MANDATORY_INBOX') {

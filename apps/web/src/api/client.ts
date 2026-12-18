@@ -1,5 +1,6 @@
 import type {
   Club,
+  DayTickStopReason,
   Fixture,
   InboxMessage,
   League,
@@ -174,7 +175,7 @@ export interface ContinueResponse {
   currentDate: string;
   seasonYear: number;
   daysAdvanced: number;
-  stopReason: 'NONE' | 'USER_MATCH' | 'MANDATORY_INBOX';
+  stopReason: DayTickStopReason;
   rolledOver: boolean;
   promotions?: Array<{ clubId: string; fromLeagueId: string; toLeagueId: string }>;
   relegations?: Array<{ clubId: string; fromLeagueId: string; toLeagueId: string }>;

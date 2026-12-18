@@ -7,6 +7,7 @@ import { InboxPage } from '../pages/InboxPage.js';
 import { CompetitionsPage } from '../pages/CompetitionsPage.js';
 import { useGameStore } from '../store/gameStore.js';
 import { apiClient, ApiError } from '../api/client.js';
+import { formatUsd } from '../utils/format.js';
 
 describe('AppShell', () => {
   it('renders club header, navigation items, date, and triggers Continue callback', () => {
@@ -472,5 +473,12 @@ describe('InboxPage & CompetitionsPage', () => {
       expect(screen.getByTestId('zone-row-club-b')).toHaveAttribute('data-zone', 'PLAYOFF');
       expect(screen.getByTestId('zone-row-club-c')).toHaveAttribute('data-zone', 'RELEGATION');
     });
+  });
+
+  it('formats USD rounding boundaries cleanly without producing $1000K', () => {
+    expect(formatUsd(999_600)).toBe('$1.0M');
+    expect(formatUsd(999_500)).toBe('$1.0M');
+    expect(formatUsd(999_499)).toBe('$999K');
+    expect(formatUsd(-999_600)).toBe('-$1.0M');
   });
 });
