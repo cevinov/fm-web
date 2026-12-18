@@ -113,3 +113,18 @@ export type {
 } from './tactics/roles.js';
 
 export { computeMatchReadiness, computeEffectiveAttribute } from './match/readiness.js';
+export {
+  PITCH_LENGTH,
+  PITCH_WIDTH,
+  TICK_RATE_HZ,
+  DT,
+  GOAL_WIDTH,
+  GOAL_HEIGHT,
+  calculateShotXg,
+  stepBallPhysics,
+  computeOffsideLineX,
+  isPlayerInOffsidePosition,
+} from './match/physics.js';
+export type { BallState, BallStepOutcome, InFlightType } from './match/physics.js';
+export { LiveMatchSession, HIGHLIGHT_RING_TICKS } from './match/engine.js';
+export type { LiveMatchInit } from './match/engine.js';
