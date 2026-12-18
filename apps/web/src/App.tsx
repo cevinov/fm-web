@@ -1,0 +1,171 @@
+import { useEffect } from 'react';
+import { Shield, Tv, Users } from 'lucide-react';
+import { StatusBanner } from './components/common/StatusBanner.js';
+import { AppShell } from './components/layout/AppShell.js';
+import { CompetitionsPage } from './pages/CompetitionsPage.js';
+import { InboxPage } from './pages/InboxPage.js';
+import { LoginPage } from './pages/LoginPage.js';
+import { SaveManagerPage } from './pages/SaveManagerPage.js';
+import { useGameStore } from './store/gameStore.js';
+
+/**
+ * Root FM-Web SPA router coordinating authentication gate, Save/Pack Manager,
+ * and the authenticated club management shell.
+ */
+export function App() {
+  const auth = useGameStore((s) => s.auth);
+  const saves = useGameStore((s) => s.saves);
+  const activeSaveId = useGameStore((s) => s.activeSaveId);
+  const showSaveManager = useGameStore((s) => s.showSaveManager);
+  const activeTab = useGameStore((s) => s.activeTab);
+  const dashboard = useGameStore((s) => s.dashboard);
+  const unreadInboxCount = useGameStore((s) => s.unreadInboxCount);
+  const isContinuing = useGameStore((s) => s.isContinuing);
+  const checkpointSaving = useGameStore((s) => s.checkpointSaving);
+  const statusBanner = useGameStore((s) => s.statusBanner);
+
+  const checkAuth = useGameStore((s) => s.checkAuth);
+  const setActiveTab = useGameStore((s) => s.setActiveTab);
+  const continueGame = useGameStore((s) => s.continueGame);
+  const openSaveManager = useGameStore((s) => s.openSaveManager);
+  const createQuickCheckpoint = useGameStore((s) => s.createQuickCheckpoint);
+  const logout = useGameStore((s) => s.logout);
+  const clearStatusBanner = useGameStore((s) => s.clearStatusBanner);
+
+  useEffect(() => {
+    void checkAuth();
+  }, [checkAuth]);
+
+  if (auth.loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#090c12] text-slate-300 text-sm">
+        <div className="fm-panel rounded-lg px-6 py-4 flex items-center gap-3">
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span>Connecting to FM-Web server...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!auth.authenticated) {
+    return <LoginPage />;
+  }
+
+  if (showSaveManager || !activeSaveId) {
+    return <SaveManagerPage />;
+  }
+
+  const activeSave = saves.find((s) => s.id === activeSaveId);
+  const clubName = dashboard?.club.name ?? activeSave?.clubName ?? 'Loading Club...';
+  const clubShortName = dashboard?.club.shortName;
+  const primaryColor = dashboard?.club.primaryColor ?? '#034694';
+  const secondaryColor = dashboard?.club.secondaryColor ?? '#ffffff';
+  const currentDate = dashboard?.currentDate ?? activeSave?.currentDate ?? '—';
+  const managerName = dashboard?.managerName ?? activeSave?.managerName ?? auth.username ?? undefined;
+
+  const isMatchday = Boolean(
+    dashboard?.nextFixture &&
+      dashboard.nextFixture.status === 'SCHEDULED' &&
+      dashboard.nextFixture.date <= dashboard.currentDate,
+  );
+
+  const continueLabel = dashboard?.seasonComplete
+    ? 'Start Next Season'
+    : isMatchday
+      ? 'Go to Match'
+      : 'Continue';
+
+  const bannerNode = statusBanner ? (
+    <StatusBanner
+      kind={statusBanner.kind}
+      text={statusBanner.text}
+      onDismiss={clearStatusBanner}
+    />
+  ) : null;
+
+  return (
+    <AppShell
+      clubName={clubName}
+      clubShortName={clubShortName}
+      primaryColor={primaryColor}
+      secondaryColor={secondaryColor}
+      managerName={managerName}
+      saveName={activeSave?.name}
+      currentDate={currentDate}
+      nextFixture={dashboard?.nextFixture}
+      unreadCount={unreadInboxCount}
+      activeTab={activeTab}
+      isMatchday={isMatchday}
+      onSelectTab={setActiveTab}
+      onContinue={() => void continueGame()}
+      continueLabel={continueLabel}
+      isContinuing={isContinuing}
+      onOpenSaves={openSaveManager}
+      onQuickCheckpoint={() => void createQuickCheckpoint()}
+      checkpointSaving={checkpointSaving}
+      onLogout={() => void logout()}
+      statusBanner={bannerNode}
+    >
+      {activeTab === 'inbox' ? <InboxPage /> : null}
+      {activeTab === 'competitions' ? <CompetitionsPage /> : null}
+
+      {activeTab === 'squad' ? (
+        <section className="fm-panel rounded-lg p-6 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
+            <Users className="h-4 w-4 text-emerald-400" />
+            <span>Squad Management — {clubName}</span>
+          </div>
+          <p className="text-xs text-slate-300">
+            Active Save: <span className="fm-tabular font-semibold">{activeSaveId}</span> ·{' '}
+            {dashboard
+              ? `${dashboard.squadSummary.total} players (${dashboard.squadSummary.available} available, ${dashboard.squadSummary.injured} injured, ${dashboard.squadSummary.suspended} suspended)`
+              : 'Loading squad summary...'}
+          </p>
+          <p className="text-xs text-slate-400">
+            Full sortable 46-attribute squad matrix and player profile drawers will be attached here in Task 11.
+          </p>
+        </section>
+      ) : null}
+
+      {activeTab === 'tactics' ? (
+        <section className="fm-panel rounded-lg p-6 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
+            <Shield className="h-4 w-4 text-sky-400" />
+            <span>Tactics Board — {clubName}</span>
+          </div>
+          <p className="text-xs text-slate-300">
+            {dashboard?.tactic
+              ? `Formation ${dashboard.tactic.formation} · Mentality ${dashboard.tactic.mentality} · Familiarity ${dashboard.tactic.familiarity}% · ${dashboard.tactic.slots.length} starters / ${dashboard.tactic.benchIds.length} bench`
+              : 'Loading tactic configuration...'}
+          </p>
+          <p className="text-xs text-slate-400">
+            Interactive pitch formation, role/duty selectors, and team instructions editor will be attached here in Task 11.
+          </p>
+        </section>
+      ) : null}
+
+      {activeTab === 'match' ? (
+        <section className="fm-panel rounded-lg p-6 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
+            <Tv className="h-4 w-4 text-amber-400" />
+            <span>Matchday Broadcast Center</span>
+          </div>
+          {dashboard?.nextFixture ? (
+            <p className="text-xs text-slate-200">
+              Fixture <span className="fm-tabular font-semibold">{dashboard.nextFixture.id}</span>:{' '}
+              <strong>{dashboard.nextFixture.homeClubName}</strong> vs{' '}
+              <strong>{dashboard.nextFixture.awayClubName}</strong> ({dashboard.nextFixture.date})
+            </p>
+          ) : (
+            <p className="text-xs text-slate-400">No active matchday fixture scheduled today.</p>
+          )}
+          <p className="text-xs text-slate-400">
+            Live 2D PixiJS pitch broadcast, highlight replay scrubbing, touchline shouts, and tactical substitutions will connect to{' '}
+            <code className="fm-tabular text-slate-300">/ws/match/:saveId/:fixtureId</code> in Task 12.
+          </p>
+        </section>
+      ) : null}
+    </AppShell>
+  );
+}
+export default App;

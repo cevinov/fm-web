@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+:root {
+  --fm-bg: #090c12;
+  --fm-surface: #111621;
+  --fm-surface-elevated: #171e2c;
+  --fm-surface-hover: #1d2638;
+  --fm-border: #243045;
+  --fm-border-strong: #32425e;
+  --fm-text: #e7edf7;
+  --fm-text-muted: #8b9bb4;
+  --fm-accent: #10b981;
+  --fm-accent-strong: #059669;
+  --club-primary: #034694;
+  --club-secondary: #ffffff;
+
+  /* FM 1-20 attribute tier palette */
+  --fm-attr-low: #64748b;
+  --fm-attr-low-bg: rgba(100, 116, 139, 0.14);
+  --fm-attr-mid: #cbd5e1;
+  --fm-attr-mid-bg: rgba(148, 163, 184, 0.14);
+  --fm-attr-good: #34d399;
+  --fm-attr-good-bg: rgba(16, 185, 129, 0.18);
+  --fm-attr-elite: #fbbf24;
+  --fm-attr-elite-bg: rgba(245, 158, 11, 0.2);
+
+  /* League zone markers */
+  --fm-zone-promo: #10b981;
+  --fm-zone-playoff: #f59e0b;
+  --fm-zone-rel-playoff: #f97316;
+  --fm-zone-relegation: #ef4444;
+}
+
+@layer base {
+  body {
+    background-color: var(--fm-bg);
+    color: var(--fm-text);
+    font-family:
+      'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  }
+}
+
+.fm-tabular {
+  font-family:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.fm-display {
+  font-family:
+    'Barlow Condensed', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.fm-panel {
+  background-color: var(--fm-surface);
+  border: 1px solid var(--fm-border);
+}
+
+.fm-panel-elevated {
+  background-color: var(--fm-surface-elevated);
+  border: 1px solid var(--fm-border);
+}
+
+.fm-attr-low {
+  color: var(--fm-attr-low);
+  background-color: var(--fm-attr-low-bg);
+}
+
+.fm-attr-mid {
+  color: var(--fm-attr-mid);
+  background-color: var(--fm-attr-mid-bg);
+}
+
+.fm-attr-good {
+  color: var(--fm-attr-good);
+  background-color: var(--fm-attr-good-bg);
+}
+
+.fm-attr-elite {
+  color: var(--fm-attr-elite);
+  background-color: var(--fm-attr-elite-bg);
+}

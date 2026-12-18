@@ -1,0 +1,328 @@
+import { useState, type ReactNode } from 'react';
+import {
+  BookmarkPlus,
+  Calendar,
+  ChevronRight,
+  FolderOpen,
+  Inbox,
+  LogOut,
+  Menu,
+  Play,
+  Shield,
+  Trophy,
+  Tv,
+  Users,
+  X,
+} from 'lucide-react';
+import type { EnrichedFixture } from '../../api/client.js';
+import type { NavTab } from '../../store/gameStore.js';
+import { formatFixtureCountdown } from '../../utils/format.js';
+import { ClubBadge } from '../common/ClubBadge.js';
+
+export interface AppShellProps {
+  clubName: string;
+  clubShortName?: string;
+  primaryColor: string;
+  secondaryColor?: string;
+  managerName?: string;
+  saveName?: string;
+  currentDate: string;
+  nextFixture?: EnrichedFixture | null;
+  unreadCount: number;
+  activeTab: NavTab;
+  isMatchday?: boolean;
+  onSelectTab: (tab: NavTab) => void;
+  onContinue: () => void;
+  continueLabel?: string;
+  continueDisabled?: boolean;
+  isContinuing?: boolean;
+  onOpenSaves?: () => void;
+  onQuickCheckpoint?: () => void;
+  checkpointSaving?: boolean;
+  onLogout?: () => void;
+  statusBanner?: ReactNode;
+  children: ReactNode;
+}
+
+interface NavItemConfig {
+  id: NavTab;
+  label: string;
+  icon: typeof Inbox;
+  badge?: number;
+  highlight?: boolean;
+}
+
+/**
+ * Responsive FM broadcast shell with desktop pinned sidebar, mobile slide-out drawer,
+ * club color accent bar, date & next fixture readout, checkpoint save, and Continue CTA.
+ */
+export function AppShell({
+  clubName,
+  clubShortName,
+  primaryColor,
+  secondaryColor = '#ffffff',
+  managerName,
+  saveName,
+  currentDate,
+  nextFixture,
+  unreadCount,
+  activeTab,
+  isMatchday = false,
+  onSelectTab,
+  onContinue,
+  continueLabel = 'Continue',
+  continueDisabled = false,
+  isContinuing = false,
+  onOpenSaves,
+  onQuickCheckpoint,
+  checkpointSaving = false,
+  onLogout,
+  statusBanner,
+  children,
+}: AppShellProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const navItems: NavItemConfig[] = [
+    { id: 'inbox', label: 'Inbox', icon: Inbox, badge: unreadCount > 0 ? unreadCount : undefined },
+    { id: 'squad', label: 'Squad', icon: Users },
+    { id: 'tactics', label: 'Tactics', icon: Shield },
+    { id: 'competitions', label: 'Competitions', icon: Trophy },
+  ];
+
+  if (isMatchday || activeTab === 'match') {
+    navItems.push({ id: 'match', label: 'Match', icon: Tv, highlight: isMatchday });
+  }
+
+  const handleNavClick = (tab: NavTab) => {
+    onSelectTab(tab);
+    setMobileMenuOpen(false);
+  };
+
+  const renderSidebarNav = () => (
+    <div className="flex h-full flex-col bg-[#0d121c] border-r border-[#243045]">
+      <div
+        className="h-1.5 w-full shrink-0"
+        style={{
+          background: `linear-gradient(90deg, ${primaryColor} 0%, ${primaryColor} 72%, ${secondaryColor} 100%)`,
+        }}
+      />
+      <div className="flex items-center gap-3 px-4 py-4 border-b border-[#1d2638]">
+        <ClubBadge
+          name={clubName}
+          shortName={clubShortName}
+          primaryColor={primaryColor}
+          secondaryColor={secondaryColor}
+          size="md"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-bold tracking-tight text-slate-100">{clubName}</div>
+          <div className="truncate text-xs text-slate-400">
+            {managerName ? `Mgr. ${managerName}` : 'FM-Web Career'}
+          </div>
+          {saveName ? <div className="truncate text-[11px] text-slate-500">{saveName}</div> : null}
+        </div>
+      </div>
+
+      <nav className="flex-1 space-y-1 px-2.5 py-3" aria-label="Primary Navigation">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleNavClick(item.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`group flex w-full items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                isActive
+                  ? 'bg-[#1a2436] text-white border border-[#32425e]'
+                  : 'text-slate-300 hover:bg-[#141b29] hover:text-white border border-transparent'
+              }`}
+              style={
+                isActive
+                  ? { boxShadow: `inset 3px 0 0 ${primaryColor}` }
+                  : undefined
+              }
+            >
+              <span className="flex items-center gap-2.5">
+                <Icon
+                  className={`h-4 w-4 ${
+                    item.highlight
+                      ? 'text-emerald-400'
+                      : isActive
+                        ? 'text-emerald-400'
+                        : 'text-slate-400 group-hover:text-slate-200'
+                  }`}
+                />
+                <span>{item.label}</span>
+              </span>
+              {item.badge !== undefined ? (
+                <span className="fm-tabular inline-flex min-w-5 items-center justify-center rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-300 border border-emerald-500/40">
+                  {item.badge}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="space-y-1 border-t border-[#1d2638] p-2.5">
+        {onOpenSaves ? (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenSaves();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-slate-300 hover:bg-[#141b29] hover:text-white transition-colors"
+          >
+            <FolderOpen className="h-4 w-4 text-slate-400" />
+            <span>Save Manager / Checkpoints</span>
+          </button>
+        ) : null}
+        {onLogout ? (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onLogout();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-slate-400 hover:bg-rose-950/40 hover:text-rose-200 transition-colors"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Logout</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  const countdownLabel = nextFixture
+    ? formatFixtureCountdown(currentDate, nextFixture.date)
+    : null;
+
+  return (
+    <div className="min-h-screen flex bg-[#090c12] text-[#e7edf7]">
+      {/* Desktop & Landscape Tablet Pinned Sidebar */}
+      <aside className="hidden md:block w-60 shrink-0">{renderSidebarNav()}</aside>
+
+      {/* Mobile Slide-Out Drawer */}
+      {mobileMenuOpen ? (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative z-10 w-64 max-w-[80vw] h-full shadow-2xl">
+            <button
+              type="button"
+              aria-label="Close navigation menu"
+              onClick={() => setMobileMenuOpen(false)}
+              className="absolute top-3 right-3 z-20 rounded-md p-1.5 text-slate-400 hover:bg-[#1b2434] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            {renderSidebarNav()}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 border-b border-[#243045] bg-[#0f141e]/95 backdrop-blur-sm">
+          <div
+            className="h-0.5 w-full md:hidden"
+            style={{
+              background: `linear-gradient(90deg, ${primaryColor} 0%, ${secondaryColor} 100%)`,
+            }}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 lg:px-6">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                aria-label="Open navigation menu"
+                onClick={() => setMobileMenuOpen(true)}
+                className="md:hidden rounded-md border border-[#253145] bg-[#151c28] p-1.5 text-slate-300 hover:text-white"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+
+              <div className="flex items-center gap-2 md:hidden">
+                <ClubBadge
+                  name={clubName}
+                  shortName={clubShortName}
+                  primaryColor={primaryColor}
+                  secondaryColor={secondaryColor}
+                  size="sm"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 rounded-md border border-[#243045] bg-[#151c28] px-2.5 py-1.5 text-xs">
+                <Calendar className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <span className="fm-tabular font-semibold text-slate-100">{currentDate}</span>
+              </div>
+
+              {nextFixture ? (
+                <div className="hidden sm:flex items-center gap-2 rounded-md border border-[#243045] bg-[#121824] px-2.5 py-1.5 text-xs text-slate-300">
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      countdownLabel === 'Matchday'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-[#1d2638] text-slate-300'
+                    }`}
+                  >
+                    {countdownLabel}
+                  </span>
+                  <span className="truncate max-w-[230px]">
+                    <span className="font-semibold text-white">{nextFixture.homeShortName}</span>
+                    <span className="mx-1 text-slate-500">v</span>
+                    <span className="font-semibold text-white">{nextFixture.awayShortName}</span>
+                  </span>
+                  <span className="fm-tabular text-[11px] text-slate-400 hidden lg:inline">
+                    {nextFixture.date}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {onQuickCheckpoint ? (
+                <button
+                  type="button"
+                  onClick={onQuickCheckpoint}
+                  disabled={checkpointSaving}
+                  title="Create manual SQLite checkpoint"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2b3952] bg-[#151c28] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#1d2638] hover:border-[#3b4d6d] disabled:opacity-50 transition-colors"
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="hidden sm:inline">
+                    {checkpointSaving ? 'Saving...' : 'Checkpoint'}
+                  </span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={onContinue}
+                disabled={continueDisabled || isContinuing}
+                className={`inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs sm:text-sm font-bold tracking-wide text-white shadow-sm transition-all disabled:opacity-50 ${
+                  isMatchday
+                    ? 'bg-amber-600 hover:bg-amber-500 border border-amber-400/50'
+                    : 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/50'
+                }`}
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span>{isContinuing ? 'Simulating...' : continueLabel}</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {statusBanner ? <div className="px-4 pt-3 lg:px-6">{statusBanner}</div> : null}
+
+        <main className="flex-1 p-4 lg:p-6 min-w-0">{children}</main>
+      </div>
+    </div>
+  );
+}
