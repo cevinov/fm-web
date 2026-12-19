@@ -8,7 +8,13 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { Club, Player, Tactic } from '@fm-web/engine';
+import {
+  FREE_AGENT_CLUB_ID,
+  diffIsoDays,
+  type Club,
+  type Player,
+  type Tactic,
+} from '@fm-web/engine';
 import {
   AlertTriangle,
   ArrowDown,
@@ -39,6 +45,7 @@ export interface SquadPageProps {
   players?: Player[];
   tactic?: Tactic | null;
   club?: Club | null;
+  currentDate?: string;
   onSelectPlayer?: (player: Player) => void;
 }
 
@@ -97,6 +104,7 @@ export function SquadPage({
   players: propPlayers,
   tactic: propTactic,
   club: propClub,
+  currentDate: propCurrentDate,
   onSelectPlayer,
 }: SquadPageProps = {}) {
   const isControlled = propPlayers !== undefined;
@@ -128,6 +136,7 @@ export function SquadPage({
   const players = propPlayers ?? storePlayers;
   const tactic = propTactic !== undefined ? propTactic : (storeTactic ?? dashboard?.tactic ?? null);
   const club = propClub !== undefined ? propClub : (storeClub ?? dashboard?.club ?? null);
+  const effectiveCurrentDate = propCurrentDate ?? dashboard?.currentDate ?? null;
 
   const pickedMap = useMemo(() => {
     const map = new Map<string, PickedInfo>();
@@ -226,8 +235,23 @@ export function SquadPage({
       meta: { sticky: true },
       cell: ({ row }) => {
         const p = row.original;
+        const isLoanIn = Boolean(
+          p.loanInfo &&
+            (!club || p.clubId === club.id) &&
+            p.loanInfo.parentClubId !== (club?.id ?? p.clubId),
+        );
+        const isLoanOut = Boolean(
+          p.loanInfo && club && p.loanInfo.parentClubId === club.id && p.clubId !== club.id,
+        );
+        const daysToExpiry =
+          effectiveCurrentDate && p.contractExpiry && p.clubId !== FREE_AGENT_CLUB_ID
+            ? diffIsoDays(effectiveCurrentDate, p.contractExpiry)
+            : null;
+        const isExpiringSoon =
+          daysToExpiry !== null && Number.isFinite(daysToExpiry) && daysToExpiry >= 0 && daysToExpiry <= 183;
+
         return (
-          <div className="flex items-center gap-2 min-w-[170px] max-w-[230px]">
+          <div className="flex items-center gap-2 min-w-[190px] max-w-[260px]">
             <span className="fm-tabular inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#2c3a54] bg-[#161e2e] text-[11px] font-bold text-slate-200">
               {p.shirtNumber}
             </span>
@@ -242,7 +266,33 @@ export function SquadPage({
               >
                 {p.name}
               </button>
-              <div className="truncate text-[10px] text-slate-400">{p.nationality}</div>
+              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                <span className="truncate text-[10px] text-slate-400">{p.nationality}</span>
+                {isLoanIn ? (
+                  <span className="rounded border border-sky-500/45 bg-sky-500/15 px-1 py-px text-[9px] font-bold uppercase text-sky-300 whitespace-nowrap">
+                    LOAN IN
+                  </span>
+                ) : null}
+                {isLoanOut ? (
+                  <span className="rounded border border-violet-500/45 bg-violet-500/15 px-1 py-px text-[9px] font-bold uppercase text-violet-300 whitespace-nowrap">
+                    LOAN OUT
+                  </span>
+                ) : null}
+                {isExpiringSoon ? (
+                  <span className="rounded border border-amber-500/45 bg-amber-500/15 px-1 py-px text-[9px] font-bold text-amber-300 whitespace-nowrap">
+                    Expiring ≤ 6m
+                  </span>
+                ) : null}
+                {p.transferStatus === 'TRANSFER_LISTED' ? (
+                  <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1 py-px text-[9px] font-bold uppercase text-rose-300 whitespace-nowrap">
+                    Listed
+                  </span>
+                ) : p.transferStatus === 'LOAN_LISTED' ? (
+                  <span className="rounded border border-teal-500/40 bg-teal-500/15 px-1 py-px text-[9px] font-bold uppercase text-teal-300 whitespace-nowrap">
+                    Loan List
+                  </span>
+                ) : null}
+              </div>
             </div>
           </div>
         );
@@ -521,11 +571,24 @@ export function SquadPage({
           id: 'contract',
           header: 'Contract',
           accessorFn: (row) => row.contractExpiry,
-          cell: ({ row }) => (
-            <span className="fm-tabular text-slate-300 whitespace-nowrap">
-              {row.original.contractExpiry}
-            </span>
-          ),
+          cell: ({ row }) => {
+            const p = row.original;
+            const daysLeft =
+              effectiveCurrentDate && p.contractExpiry && p.clubId !== FREE_AGENT_CLUB_ID
+                ? diffIsoDays(effectiveCurrentDate, p.contractExpiry)
+                : null;
+            const expiring =
+              daysLeft !== null && Number.isFinite(daysLeft) && daysLeft >= 0 && daysLeft <= 183;
+            return (
+              <span
+                className={`fm-tabular whitespace-nowrap ${
+                  expiring ? 'font-semibold text-amber-300' : 'text-slate-300'
+                }`}
+              >
+                {p.contractExpiry || '—'}
+              </span>
+            );
+          },
         },
         valueCol,
       ];
@@ -544,7 +607,7 @@ export function SquadPage({
       wageCol,
       valueCol,
     ];
-  }, [pickedMap, viewPreset]);
+  }, [pickedMap, viewPreset, club, effectiveCurrentDate]);
 
   const table = useReactTable({
     data: filteredPlayers,

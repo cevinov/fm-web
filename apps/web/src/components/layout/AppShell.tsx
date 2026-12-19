@@ -1,11 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Award,
   BookmarkPlus,
   BookOpen,
   Calendar,
   ChevronRight,
+  Flame,
   FolderOpen,
   Inbox,
+  Landmark,
   LogOut,
   Menu,
   Play,
@@ -15,7 +20,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { EnrichedFixture } from '../../api/client.js';
+import type { TransferWindowStatus } from '@fm-web/engine';
+import type { EnrichedFixture, ManagerPerformanceSummary } from '../../api/client.js';
 import type { NavTab } from '../../store/gameStore.js';
 import { formatFixtureCountdown } from '../../utils/format.js';
 import { ClubBadge } from '../common/ClubBadge.js';
@@ -30,6 +36,9 @@ export interface AppShellProps {
   currentDate: string;
   nextFixture?: EnrichedFixture | null;
   unreadCount: number;
+  activeTransferAlertsCount?: number;
+  managerPerformance?: ManagerPerformanceSummary | null;
+  transferWindow?: TransferWindowStatus | null;
   activeTab: NavTab;
   isMatchday?: boolean;
   onSelectTab: (tab: NavTab) => void;
@@ -67,6 +76,9 @@ export function AppShell({
   currentDate,
   nextFixture,
   unreadCount,
+  activeTransferAlertsCount = 0,
+  managerPerformance,
+  transferWindow,
   activeTab,
   isMatchday = false,
   onSelectTab,
@@ -87,6 +99,14 @@ export function AppShell({
     { id: 'inbox', label: 'Inbox', icon: Inbox, badge: unreadCount > 0 ? unreadCount : undefined },
     { id: 'squad', label: 'Squad', icon: Users },
     { id: 'tactics', label: 'Tactics', icon: Shield },
+    {
+      id: 'transfers',
+      label: 'Transfers',
+      icon: ArrowLeftRight,
+      badge: activeTransferAlertsCount > 0 ? activeTransferAlertsCount : undefined,
+      highlight: Boolean(transferWindow?.isDeadlineDay),
+    },
+    { id: 'finances', label: 'Finances', icon: Landmark },
     { id: 'competitions', label: 'Competitions', icon: Trophy },
   ];
 
@@ -204,6 +224,23 @@ export function AppShell({
     ? formatFixtureCountdown(currentDate, nextFixture.date)
     : null;
 
+  const managerSeverity: 'healthy' | 'warning' | 'danger' | null = managerPerformance
+    ? managerPerformance.status === 'SACKED' ||
+      managerPerformance.ultimatum !== null ||
+      managerPerformance.boardConfidence < 40
+      ? 'danger'
+      : managerPerformance.boardConfidence < 55
+        ? 'warning'
+        : 'healthy'
+    : null;
+
+  const managerPillClass =
+    managerSeverity === 'danger'
+      ? 'border-rose-500/55 bg-rose-950/60 text-rose-200 hover:bg-rose-900/60'
+      : managerSeverity === 'warning'
+        ? 'border-amber-500/50 bg-amber-950/50 text-amber-200 hover:bg-amber-900/50'
+        : 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/40';
+
   return (
     <div className="min-h-screen flex bg-[#090c12] text-[#e7edf7]">
       {/* Desktop & Landscape Tablet Pinned Sidebar */}
@@ -289,6 +326,35 @@ export function AppShell({
             </div>
 
             <div className="flex items-center gap-2">
+              {managerPerformance && managerSeverity ? (
+                <button
+                  type="button"
+                  data-testid="manager-confidence-pill"
+                  data-severity={managerSeverity}
+                  onClick={() => handleNavClick('finances')}
+                  title={`Board Target: ${managerPerformance.boardTarget} (${managerPerformance.expectationStatus.replace(/_/g, ' ')})`}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${managerPillClass}`}
+                >
+                  {managerSeverity === 'danger' ? (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  ) : (
+                    <Award className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="fm-tabular whitespace-nowrap">
+                    Grade {managerPerformance.grade} · {Math.round(managerPerformance.boardConfidence)}%
+                  </span>
+                  {managerPerformance.status === 'SACKED' ? (
+                    <span className="rounded bg-rose-500/30 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-100">
+                      Dismissed
+                    </span>
+                  ) : managerPerformance.ultimatum ? (
+                    <span className="rounded bg-rose-500/30 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-100">
+                      Ultimatum
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+
               {onQuickCheckpoint ? (
                 <button
                   type="button"
@@ -320,6 +386,33 @@ export function AppShell({
               </button>
             </div>
           </div>
+
+          {transferWindow?.isDeadlineDay ? (
+            <div
+              role="status"
+              data-testid="deadline-day-banner"
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/45 bg-gradient-to-r from-amber-950/90 via-rose-950/85 to-amber-950/90 px-4 py-2 text-xs lg:px-6"
+            >
+              <div className="flex items-center gap-2 text-amber-100">
+                <Flame className="h-4 w-4 shrink-0 text-amber-400 animate-pulse" />
+                <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-200 border border-amber-400/40">
+                  Transfer Deadline Day
+                </span>
+                <span className="text-amber-100/95">
+                  {transferWindow.windowName === 'WINTER' ? 'Winter' : 'Summer'} window closes
+                  tonight ({transferWindow.closeDate ?? currentDate}). Finalize pending bids and
+                  contracts before midnight!
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleNavClick('transfers')}
+                className="rounded border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-amber-100 hover:bg-amber-500/35 transition-colors"
+              >
+                Open Deal Room
+              </button>
+            </div>
+          ) : null}
         </header>
 
         {statusBanner ? <div className="px-4 pt-3 lg:px-6">{statusBanner}</div> : null}

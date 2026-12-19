@@ -1,11 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { FREE_AGENT_CLUB_ID, generateStarterWorld, type Player } from '@fm-web/engine';
 import { AppShell } from '../components/layout/AppShell.js';
 import { LoginPage } from '../pages/LoginPage.js';
 import { SaveManagerPage } from '../pages/SaveManagerPage.js';
 import { InboxPage } from '../pages/InboxPage.js';
 import { CompetitionsPage } from '../pages/CompetitionsPage.js';
 import { DataGuidePage } from '../pages/DataGuidePage.js';
+import { SquadPage } from '../pages/SquadPage.js';
+import { PlayerProfilePage } from '../pages/PlayerProfilePage.js';
 import { useGameStore } from '../store/gameStore.js';
 import { apiClient, ApiError } from '../api/client.js';
 import { formatUsd } from '../utils/format.js';
@@ -505,5 +508,419 @@ describe('InboxPage & CompetitionsPage', () => {
     expect(screen.getByText(/FC 26 \(FIFA 26\) Player Data/i)).toBeTruthy();
     expect(screen.getByText(/EAFC26 Player Database/i)).toBeTruthy();
     expect(screen.getByText(/https:\/\/sofifa\.com\//i)).toBeTruthy();
+  });
+});
+
+describe('Milestone 2 Shell, Inbox, Squad & Profile Integration', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    useGameStore.getState().resetForTests();
+  });
+
+  it('renders Transfers (with alert badge) & Finances nav items, Manager Grade pill, and Deadline Day banner', () => {
+    const onSelectTab = vi.fn();
+    render(
+      <AppShell
+        clubName="Chelsea"
+        primaryColor="#034694"
+        currentDate="2025-08-31"
+        unreadCount={1}
+        activeTransferAlertsCount={4}
+        managerPerformance={{
+          performanceScore: 72,
+          grade: 'B',
+          lossStreak: 0,
+          winStreak: 2,
+          ultimatum: null,
+          status: 'ACTIVE',
+          sackReason: null,
+          careerRecord: { played: 5, won: 3, drawn: 1, lost: 1, goalsFor: 9, goalsAgainst: 5 },
+          boardConfidence: 70,
+          boardTarget: 'Top 4 Finish',
+          boardTargetMaxPosition: 4,
+          expectationStatus: 'ON_TRACK',
+          currentLeaguePosition: 3,
+        }}
+        transferWindow={{
+          nationCode: 'ENG',
+          isOpen: true,
+          windowName: 'SUMMER',
+          openDate: '2025-07-01',
+          closeDate: '2025-08-31',
+          nextOpenDate: '2026-01-01',
+          daysRemaining: 0,
+          isDeadlineDay: true,
+        }}
+        activeTab="inbox"
+        onSelectTab={onSelectTab}
+        onContinue={() => {}}
+      >
+        <div>Shell Body</div>
+      </AppShell>,
+    );
+
+    const transfersBtn = screen.getByRole('button', { name: /transfers/i });
+    expect(transfersBtn).toBeTruthy();
+    expect(transfersBtn.textContent).toContain('4');
+    fireEvent.click(transfersBtn);
+    expect(onSelectTab).toHaveBeenCalledWith('transfers');
+
+    const financesBtn = screen.getByRole('button', { name: /finances/i });
+    expect(financesBtn).toBeTruthy();
+    fireEvent.click(financesBtn);
+    expect(onSelectTab).toHaveBeenCalledWith('finances');
+
+    const gradePill = screen.getByTestId('manager-confidence-pill');
+    expect(gradePill.textContent).toMatch(/Grade B/i);
+    expect(gradePill.textContent).toContain('70%');
+    expect(gradePill).toHaveAttribute('data-severity', 'healthy');
+
+    const deadlineBanner = screen.getByTestId('deadline-day-banner');
+    expect(deadlineBanner.textContent).toMatch(/transfer deadline day/i);
+  });
+
+  it('switches Manager Grade pill to danger severity when Board Ultimatum is active or confidence < 40', () => {
+    render(
+      <AppShell
+        clubName="Chelsea"
+        primaryColor="#034694"
+        currentDate="2025-11-12"
+        unreadCount={0}
+        managerPerformance={{
+          performanceScore: 36,
+          grade: 'D',
+          lossStreak: 4,
+          winStreak: 0,
+          ultimatum: {
+            issuedDate: '2025-11-10',
+            matchesRequired: 5,
+            matchesPlayed: 1,
+            pointsRequired: 8,
+            pointsEarned: 1,
+            description: 'Earn 8 points in the next 5 matches.',
+          },
+          status: 'ACTIVE',
+          sackReason: null,
+          careerRecord: { played: 12, won: 3, drawn: 3, lost: 6, goalsFor: 12, goalsAgainst: 19 },
+          boardConfidence: 35,
+          boardTarget: 'Top 4 Finish',
+          boardTargetMaxPosition: 4,
+          expectationStatus: 'FAILED',
+          currentLeaguePosition: 14,
+        }}
+        activeTab="inbox"
+        onSelectTab={() => {}}
+        onContinue={() => {}}
+      >
+        <div>Danger Mode</div>
+      </AppShell>,
+    );
+
+    const gradePill = screen.getByTestId('manager-confidence-pill');
+    expect(gradePill).toHaveAttribute('data-severity', 'danger');
+    expect(gradePill.textContent).toMatch(/ultimatum/i);
+    expect(screen.queryByTestId('deadline-day-banner')).toBeNull();
+  });
+
+  it('renders inline Accept / Negotiate / Reject / Defer buttons on TRANSFER inbox messages with relatedOfferId', async () => {
+    const world = generateStarterWorld(10, 2025);
+    const club = world.clubs[0];
+    const offerMessage = {
+      id: 'msg-offer-1',
+      date: '2025-08-18',
+      category: 'TRANSFER' as const,
+      subject: 'Incoming Bid: Cole Palmer',
+      body: 'Real Madrid have submitted a $85.0M transfer bid for Cole Palmer.',
+      sender: 'Director of Football',
+      read: false,
+      mandatoryAction: true,
+      relatedPlayerId: 'player-1',
+      relatedOfferId: 'offer-123',
+    };
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      inboxMessages: [offerMessage],
+      unreadInboxCount: 1,
+      unreadMandatoryCount: 1,
+    });
+
+    const getInboxSpy = vi.spyOn(apiClient, 'getInbox').mockResolvedValue({
+      messages: [offerMessage],
+      unreadCount: 1,
+      unreadMandatoryCount: 1,
+    });
+    vi.spyOn(apiClient, 'markInboxRead').mockResolvedValue({
+      ok: true,
+      message: { ...offerMessage, read: true },
+      unreadCount: 0,
+      unreadMandatoryCount: 0,
+    });
+    const respondSpy = vi.spyOn(apiClient, 'respondTransferOffer').mockResolvedValue({
+      offer: {
+        id: 'offer-123',
+        fromClubId: 'club-buyer',
+        toClubId: club.id,
+        playerId: 'player-1',
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: 85_000_000,
+        installments: null,
+        bonuses: {},
+        sellOnPct: 0,
+        loanWageSplitPct: null,
+        monthlyLoanFeeUsd: null,
+        optionalBuyFeeUsd: null,
+        mandatoryBuyFeeUsd: null,
+        loanEndDate: null,
+        status: 'ACCEPTED',
+        round: 1,
+        patience: 3,
+        lastActor: 'USER',
+        negotiationLog: [],
+        expiresDate: '2025-08-25',
+        createdDate: '2025-08-18',
+      },
+      immediateLoanAccepted: false,
+      completedTransfer: null,
+      completedLoan: null,
+      pendingTransfer: null,
+      ffp: {
+        status: 'COMPLIANT',
+        seasonIncomeUsd: 50_000_000,
+        seasonExpenseUsd: 20_000_000,
+        seasonNetUsd: 30_000_000,
+        maxAllowedLossUsd: 35_000_000,
+        projectedBreachUsd: 0,
+        wageToRevenueRatio: 0.4,
+        balanceUsd: 180_000_000,
+        summaryMessage: 'FFP Compliant',
+      },
+    });
+    const getDashboardSpy = vi.spyOn(apiClient, 'getDashboard').mockResolvedValue({
+      saveId: 'save-1',
+      managerName: 'Enzo',
+      seasonYear: 2025,
+      currentDate: '2025-08-18',
+      currency: 'USD',
+      language: 'EN',
+      club,
+      nextFixture: null,
+      standingSummary: null,
+      unreadInboxCount: 0,
+      unreadMandatoryCount: 0,
+      seasonComplete: false,
+      squadSummary: { total: 26, available: 26, injured: 0, suspended: 0 },
+      tactic: {} as never,
+    });
+    const getHubSpy = vi.spyOn(apiClient, 'getTransfersHub').mockResolvedValue({
+      userClubId: club.id,
+      seasonYear: 2025,
+      currentDate: '2025-08-18',
+      transferWindow: {
+        nationCode: 'ENG',
+        isOpen: true,
+        windowName: 'SUMMER',
+        openDate: '2025-07-01',
+        closeDate: '2025-08-31',
+        nextOpenDate: '2026-01-01',
+        daysRemaining: 13,
+        isDeadlineDay: false,
+      },
+      ffp: {
+        status: 'COMPLIANT',
+        seasonIncomeUsd: 50_000_000,
+        seasonExpenseUsd: 20_000_000,
+        seasonNetUsd: 30_000_000,
+        maxAllowedLossUsd: 35_000_000,
+        projectedBreachUsd: 0,
+        wageToRevenueRatio: 0.4,
+        balanceUsd: 180_000_000,
+        summaryMessage: 'FFP Compliant',
+      },
+      finances: {
+        balanceUsd: 180_000_000,
+        transferBudgetUsd: 120_000_000,
+        reservedTransferBudgetUsd: 0,
+        availableTransferBudgetUsd: 120_000_000,
+        wageBudgetWeeklyUsd: 3_000_000,
+        committedWeeklyWagesUsd: 2_000_000,
+        availableWeeklyWagesUsd: 1_000_000,
+      },
+      outgoingOffers: [],
+      incomingOffers: [],
+      contractNegotiations: [],
+      activeLoans: [],
+      pendingTransfers: [],
+      shortlist: [],
+      transferHistory: [],
+      expiringSquadPlayers: [],
+      activeTransferAlertsCount: 0,
+    });
+
+    render(<InboxPage />);
+
+    fireEvent.click(screen.getByText('Incoming Bid: Cole Palmer'));
+
+    expect(screen.getByRole('button', { name: /^accept$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^negotiate$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^reject$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^defer$/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /^negotiate$/i }));
+    expect(useGameStore.getState().transferModalTarget).toEqual(
+      expect.objectContaining({ offerId: 'offer-123', playerId: 'player-1' }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^accept$/i }));
+    await waitFor(() => {
+      expect(respondSpy).toHaveBeenCalledWith('save-1', 'offer-123', { action: 'ACCEPT' });
+      expect(getDashboardSpy).toHaveBeenCalledWith('save-1');
+      expect(getHubSpy).toHaveBeenCalledWith('save-1');
+      expect(getInboxSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it('displays LOAN IN, LOAN OUT, and Expiring <= 6m badges in SquadPage', () => {
+    const world = generateStarterWorld(11, 2025);
+    const club = world.clubs[0];
+    const otherClub = world.clubs[1];
+    const baseSquad = world.players.filter((p) => p.clubId === club.id).slice(0, 3);
+
+    const loanInPlayer: Player = {
+      ...baseSquad[0],
+      contractExpiry: '2028-06-30',
+      loanInfo: {
+        parentClubId: otherClub.id,
+        startDate: '2025-07-01',
+        endDate: '2026-06-30',
+        wageSplitPct: 100,
+        monthlyFeeUsd: 100_000,
+        optionalBuyFeeUsd: 20_000_000,
+        mandatoryBuyFeeUsd: null,
+        recallable: false,
+      },
+    };
+    const loanOutPlayer: Player = {
+      ...baseSquad[1],
+      clubId: otherClub.id,
+      contractExpiry: '2028-06-30',
+      loanInfo: {
+        parentClubId: club.id,
+        startDate: '2025-07-01',
+        endDate: '2026-06-30',
+        wageSplitPct: 80,
+        monthlyFeeUsd: 50_000,
+        optionalBuyFeeUsd: null,
+        mandatoryBuyFeeUsd: null,
+        recallable: true,
+      },
+    };
+    const expiringPlayer: Player = {
+      ...baseSquad[2],
+      contractExpiry: '2026-06-30',
+      loanInfo: null,
+    };
+
+    render(
+      <SquadPage
+        players={[loanInPlayer, loanOutPlayer, expiringPlayer]}
+        club={club}
+        currentDate="2026-01-15"
+      />,
+    );
+
+    expect(screen.getByText('LOAN IN')).toBeTruthy();
+    expect(screen.getByText('LOAN OUT')).toBeTruthy();
+    expect(screen.getByText('Expiring ≤ 6m')).toBeTruthy();
+  });
+
+  it('renders PlayerProfilePage transfer/contract/shortlist actions for external, free agent, and own players', async () => {
+    const world = generateStarterWorld(12, 2025);
+    const userClub = world.clubs[0];
+    const rivalClub = world.clubs[1];
+    const ownPlayer = world.players.find((p) => p.clubId === userClub.id)!;
+    const rivalPlayer: Player = {
+      ...world.players.find((p) => p.clubId === rivalClub.id)!,
+      contractExpiry: '2026-06-30',
+    };
+    const freeAgent: Player = {
+      ...rivalPlayer,
+      id: 'fa-player-1',
+      name: 'Alex Free',
+      shortName: 'A. Free',
+      clubId: FREE_AGENT_CLUB_ID,
+      contractExpiry: '',
+    };
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard: {
+        saveId: 'save-1',
+        managerName: 'Gaffer',
+        seasonYear: 2025,
+        currentDate: '2026-01-15',
+        currency: 'USD',
+        language: 'EN',
+        club: userClub,
+        nextFixture: null,
+        standingSummary: null,
+        unreadInboxCount: 0,
+        unreadMandatoryCount: 0,
+        seasonComplete: false,
+        squadSummary: { total: 26, available: 26, injured: 0, suspended: 0 },
+        tactic: {} as never,
+      },
+      shortlistIds: [],
+    });
+
+    const addShortlistSpy = vi.spyOn(apiClient, 'addShortlist').mockResolvedValue({
+      ok: true,
+      entry: { clubId: userClub.id, playerId: rivalPlayer.id, addedDate: '2026-01-15' },
+      shortlistCount: 1,
+    });
+    const updateStatusSpy = vi.spyOn(apiClient, 'updatePlayerTransferStatus').mockResolvedValue({
+      player: { ...ownPlayer, transferStatus: 'TRANSFER_LISTED' },
+      generatedOffers: [],
+      inboxItems: [],
+    });
+
+    // 1. Rival player (Bosman-eligible): Make Transfer / Loan Offer + Approach to Sign + Shortlist
+    const { rerender } = render(<PlayerProfilePage player={rivalPlayer} club={rivalClub} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /make transfer \/ loan offer/i }));
+    expect(useGameStore.getState().transferModalTarget?.player?.id).toBe(rivalPlayer.id);
+
+    fireEvent.click(screen.getByRole('button', { name: /approach to sign/i }));
+    expect(useGameStore.getState().contractModalTarget).toEqual(
+      expect.objectContaining({ playerId: rivalPlayer.id, negotiationType: 'BOSMAN' }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /shortlist/i }));
+    await waitFor(() => {
+      expect(addShortlistSpy).toHaveBeenCalledWith('save-1', rivalPlayer.id);
+    });
+
+    // 2. Free Agent: Approach to Sign (FREE_AGENT) + Shortlist
+    rerender(<PlayerProfilePage player={freeAgent} club={null} />);
+    fireEvent.click(screen.getByRole('button', { name: /approach to sign/i }));
+    expect(useGameStore.getState().contractModalTarget).toEqual(
+      expect.objectContaining({ playerId: freeAgent.id, negotiationType: 'FREE_AGENT' }),
+    );
+
+    // 3. Own permanent squad player: Offer New Contract + Transfer Status dropdown
+    rerender(<PlayerProfilePage player={ownPlayer} club={userClub} />);
+    fireEvent.click(screen.getByRole('button', { name: /offer new contract/i }));
+    expect(useGameStore.getState().contractModalTarget).toEqual(
+      expect.objectContaining({ playerId: ownPlayer.id, negotiationType: 'RENEWAL' }),
+    );
+
+    fireEvent.change(screen.getByLabelText(/transfer status/i), {
+      target: { value: 'TRANSFER_LISTED' },
+    });
+    await waitFor(() => {
+      expect(updateStatusSpy).toHaveBeenCalledWith('save-1', ownPlayer.id, {
+        transferStatus: 'TRANSFER_LISTED',
+      });
+    });
   });
 });
