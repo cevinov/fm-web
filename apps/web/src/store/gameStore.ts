@@ -1366,9 +1366,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
       if (get().activeTab === 'transfers') {
         await get().loadTransfersHub({ silent: true });
+      } else {
+        set({ transfersHub: null });
       }
       if (get().activeTab === 'finances') {
         await get().loadFinances({ silent: true });
+      } else {
+        set({ financesSummary: null });
       }
       if (get().activeTab === 'squad' || get().activeTab === 'tactics') {
         await get().loadSquad();
@@ -1452,6 +1456,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedPlayerId: null,
       selectedPlayerProfile: null,
       selectedPlayerClub: null,
+      transfersHub: null,
+      financesSummary: null,
     });
     if (!saveId) return;
     await Promise.all([
@@ -1505,6 +1511,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             selectedPlayerProfile: null,
           });
         }
+        set({
+          shortlistIds: [],
+          transferModalTarget: null,
+          contractModalTarget: null,
+        });
         if (get().activeTab === 'transfers') {
           await get().loadTransfersHub({ silent: true });
         } else {

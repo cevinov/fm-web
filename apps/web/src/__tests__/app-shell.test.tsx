@@ -923,4 +923,355 @@ describe('Milestone 2 Shell, Inbox, Squad & Profile Integration', () => {
       });
     });
   });
+
+  it('lazily hydrates transfersHub in InboxPage to render Open Contract Talks for CONTRACT_STAGE offers', async () => {
+    const world = generateStarterWorld(15, 2025);
+    const club = world.clubs[0];
+    const contractStageMsg = {
+      id: 'msg-offer-contract',
+      date: '2025-08-20',
+      category: 'TRANSFER' as const,
+      subject: 'Offer Accepted: Target Striker',
+      body: 'Selling club accepted your bid. Proceed to personal terms.',
+      sender: 'Director of Football',
+      read: true,
+      relatedPlayerId: 'player-target',
+      relatedOfferId: 'offer-stage-1',
+    };
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard: {
+        saveId: 'save-1',
+        managerName: 'Enzo',
+        seasonYear: 2025,
+        currentDate: '2025-08-20',
+        currency: 'USD',
+        language: 'EN',
+        club,
+        nextFixture: null,
+        standingSummary: null,
+        unreadInboxCount: 0,
+        unreadMandatoryCount: 0,
+        seasonComplete: false,
+        squadSummary: { total: 26, available: 26, injured: 0, suspended: 0 },
+        tactic: {} as never,
+      },
+      inboxMessages: [contractStageMsg],
+      transfersHub: null,
+    });
+
+    vi.spyOn(apiClient, 'getInbox').mockResolvedValue({
+      messages: [contractStageMsg],
+      unreadCount: 0,
+      unreadMandatoryCount: 0,
+    });
+    const getHubSpy = vi.spyOn(apiClient, 'getTransfersHub').mockResolvedValue({
+      userClubId: club.id,
+      seasonYear: 2025,
+      currentDate: '2025-08-20',
+      transferWindow: {
+        nationCode: 'ENG',
+        isOpen: true,
+        windowName: 'SUMMER',
+        openDate: '2025-07-01',
+        closeDate: '2025-08-31',
+        nextOpenDate: '2026-01-01',
+        daysRemaining: 11,
+        isDeadlineDay: false,
+      },
+      ffp: {
+        status: 'COMPLIANT',
+        seasonIncomeUsd: 50_000_000,
+        seasonExpenseUsd: 20_000_000,
+        seasonNetUsd: 30_000_000,
+        maxAllowedLossUsd: 35_000_000,
+        projectedBreachUsd: 0,
+        wageToRevenueRatio: 0.4,
+        balanceUsd: 180_000_000,
+        summaryMessage: 'FFP Compliant',
+      },
+      finances: {
+        balanceUsd: 180_000_000,
+        transferBudgetUsd: 120_000_000,
+        reservedTransferBudgetUsd: 25_000_000,
+        availableTransferBudgetUsd: 95_000_000,
+        wageBudgetWeeklyUsd: 3_000_000,
+        committedWeeklyWagesUsd: 2_000_000,
+        availableWeeklyWagesUsd: 1_000_000,
+      },
+      outgoingOffers: [
+        {
+          id: 'offer-stage-1',
+          fromClubId: club.id,
+          toClubId: 'club-seller',
+          playerId: 'player-target',
+          playerName: 'Target Striker',
+          playerShortName: 'T. Striker',
+          playerPosition: 'ST',
+          playerAge: 23,
+          playerCa: 155,
+          fromClubName: club.name,
+          toClubName: 'Seller FC',
+          offerType: 'PERMANENT',
+          upfrontFeeUsd: 25_000_000,
+          installments: null,
+          bonuses: {},
+          sellOnPct: 0,
+          loanWageSplitPct: null,
+          monthlyLoanFeeUsd: null,
+          optionalBuyFeeUsd: null,
+          mandatoryBuyFeeUsd: null,
+          loanEndDate: null,
+          status: 'CONTRACT_STAGE',
+          round: 2,
+          patience: 3,
+          lastActor: 'AI',
+          negotiationLog: [],
+          expiresDate: '2025-08-27',
+          createdDate: '2025-08-19',
+        },
+      ],
+      incomingOffers: [],
+      contractNegotiations: [],
+      activeLoans: [],
+      pendingTransfers: [],
+      shortlist: [],
+      transferHistory: [],
+      expiringSquadPlayers: [],
+      activeTransferAlertsCount: 1,
+    });
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByText('Offer Accepted: Target Striker'));
+
+    await waitFor(() => {
+      expect(getHubSpy).toHaveBeenCalledWith('save-1');
+      expect(screen.getByRole('button', { name: /open contract talks/i })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /^accept$/i })).toBeNull();
+    });
+  });
+
+  it('lazily hydrates shortlistIds in PlayerProfilePage and reverts localTransferStatus on API failure', async () => {
+    const world = generateStarterWorld(16, 2025);
+    const userClub = world.clubs[0];
+    const rivalClub = world.clubs[1];
+    const ownPlayer: Player = {
+      ...world.players.find((p) => p.clubId === userClub.id)!,
+      transferStatus: 'NONE',
+    };
+    const rivalPlayer = world.players.find((p) => p.clubId === rivalClub.id)!;
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard: {
+        saveId: 'save-1',
+        managerName: 'Gaffer',
+        seasonYear: 2025,
+        currentDate: '2025-08-20',
+        currency: 'USD',
+        language: 'EN',
+        club: userClub,
+        nextFixture: null,
+        standingSummary: null,
+        unreadInboxCount: 0,
+        unreadMandatoryCount: 0,
+        seasonComplete: false,
+        squadSummary: { total: 26, available: 26, injured: 0, suspended: 0 },
+        tactic: {} as never,
+      },
+      transfersHub: null,
+      shortlistIds: [],
+    });
+
+    const getHubSpy = vi.spyOn(apiClient, 'getTransfersHub').mockResolvedValue({
+      userClubId: userClub.id,
+      seasonYear: 2025,
+      currentDate: '2025-08-20',
+      transferWindow: {
+        nationCode: 'ENG',
+        isOpen: true,
+        windowName: 'SUMMER',
+        openDate: '2025-07-01',
+        closeDate: '2025-08-31',
+        nextOpenDate: '2026-01-01',
+        daysRemaining: 11,
+        isDeadlineDay: false,
+      },
+      ffp: {
+        status: 'COMPLIANT',
+        seasonIncomeUsd: 50_000_000,
+        seasonExpenseUsd: 20_000_000,
+        seasonNetUsd: 30_000_000,
+        maxAllowedLossUsd: 35_000_000,
+        projectedBreachUsd: 0,
+        wageToRevenueRatio: 0.4,
+        balanceUsd: 180_000_000,
+        summaryMessage: 'FFP Compliant',
+      },
+      finances: {
+        balanceUsd: 180_000_000,
+        transferBudgetUsd: 120_000_000,
+        reservedTransferBudgetUsd: 0,
+        availableTransferBudgetUsd: 120_000_000,
+        wageBudgetWeeklyUsd: 3_000_000,
+        committedWeeklyWagesUsd: 2_000_000,
+        availableWeeklyWagesUsd: 1_000_000,
+      },
+      outgoingOffers: [],
+      incomingOffers: [],
+      contractNegotiations: [],
+      activeLoans: [],
+      pendingTransfers: [],
+      shortlist: [
+        {
+          clubId: userClub.id,
+          playerId: rivalPlayer.id,
+          addedDate: '2025-08-18',
+          player: rivalPlayer,
+          clubName: rivalClub.name,
+          isFreeAgent: false,
+          isBosmanEligible: false,
+          valuation: null,
+        },
+      ],
+      transferHistory: [],
+      expiringSquadPlayers: [],
+      activeTransferAlertsCount: 0,
+    });
+
+    const { rerender } = render(<PlayerProfilePage player={rivalPlayer} club={rivalClub} />);
+
+    await waitFor(() => {
+      expect(getHubSpy).toHaveBeenCalledWith('save-1');
+      const shortlistBtn = screen.getByRole('button', { name: /shortlisted/i });
+      expect(shortlistBtn).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    vi.spyOn(apiClient, 'updatePlayerTransferStatus').mockRejectedValue(
+      new ApiError(400, 'Cannot update transfer status right now.'),
+    );
+
+    rerender(<PlayerProfilePage player={ownPlayer} club={userClub} />);
+    const statusSelect = screen.getByLabelText(/transfer status/i) as HTMLSelectElement;
+    expect(statusSelect.value).toBe('NONE');
+
+    fireEvent.change(statusSelect, { target: { value: 'TRANSFER_LISTED' } });
+    await waitFor(() => {
+      expect(statusSelect.value).toBe('NONE');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /offer to clubs/i }));
+    await waitFor(() => {
+      expect(statusSelect.value).toBe('NONE');
+    });
+  });
+
+  it('invalidates cached transfersHub/financesSummary on continue & match completion and resets M2 state on checkpoint restore', async () => {
+    const world = generateStarterWorld(17, 2025);
+    const club = world.clubs[0];
+    const fakeHub = {
+      userClubId: club.id,
+      shortlist: [],
+    } as never;
+    const fakeFinances = {
+      clubId: club.id,
+    } as never;
+    const fakeDashboard = {
+      saveId: 'save-1',
+      managerName: 'Gaffer',
+      seasonYear: 2025,
+      currentDate: '2025-08-15',
+      currency: 'USD' as const,
+      language: 'EN' as const,
+      club,
+      nextFixture: null,
+      standingSummary: null,
+      unreadInboxCount: 0,
+      unreadMandatoryCount: 0,
+      seasonComplete: false,
+      squadSummary: { total: 26, available: 26, injured: 0, suspended: 0 },
+      tactic: {} as never,
+    };
+
+    vi.spyOn(apiClient, 'continueGame').mockResolvedValue({
+      currentDate: '2025-08-18',
+      seasonYear: 2025,
+      daysAdvanced: 3,
+      stopReason: 'NONE',
+      rolledOver: false,
+      resolvedFixturesCount: 0,
+      resolvedFixtures: [],
+      newInboxItems: [],
+      nextFixture: null,
+      unreadInboxCount: 0,
+    });
+    vi.spyOn(apiClient, 'getDashboard').mockResolvedValue(fakeDashboard);
+    vi.spyOn(apiClient, 'getInbox').mockResolvedValue({
+      messages: [],
+      unreadCount: 0,
+      unreadMandatoryCount: 0,
+    });
+    vi.spyOn(apiClient, 'getSquad').mockResolvedValue({
+      clubId: club.id,
+      club,
+      players: [],
+      tactic: {} as never,
+    });
+    vi.spyOn(apiClient, 'getCompetitions').mockResolvedValue({
+      nations: [],
+      leagues: [],
+      userClubId: club.id,
+      userLeagueId: null,
+    });
+    vi.spyOn(apiClient, 'restoreCheckpoint').mockResolvedValue({
+      ok: true,
+      saveId: 'save-1',
+      checkpointId: 'cp-1',
+      currentDate: '2025-08-10',
+      seasonYear: 2025,
+    });
+    vi.spyOn(apiClient, 'listSaves').mockResolvedValue({ saves: [] });
+    vi.spyOn(apiClient, 'listPacks').mockResolvedValue({ packs: [] });
+
+    // 1. continueGame on inbox invalidates transfersHub & financesSummary
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      activeTab: 'inbox',
+      dashboard: fakeDashboard,
+      transfersHub: fakeHub,
+      financesSummary: fakeFinances,
+    });
+    await useGameStore.getState().continueGame();
+    expect(useGameStore.getState().transfersHub).toBeNull();
+    expect(useGameStore.getState().financesSummary).toBeNull();
+
+    // 2. completeMatchAndReturnToInbox invalidates transfersHub & financesSummary
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      activeTab: 'match',
+      transfersHub: fakeHub,
+      financesSummary: fakeFinances,
+    });
+    await useGameStore.getState().completeMatchAndReturnToInbox();
+    expect(useGameStore.getState().transfersHub).toBeNull();
+    expect(useGameStore.getState().financesSummary).toBeNull();
+
+    // 3. restoreCheckpointAndRefresh clears shortlistIds & open modals in addition to hub/finances
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      activeTab: 'inbox',
+      transfersHub: fakeHub,
+      financesSummary: fakeFinances,
+      shortlistIds: ['player-99'],
+      transferModalTarget: { playerId: 'player-99' },
+      contractModalTarget: { playerId: 'player-99', negotiationType: 'RENEWAL' },
+    });
+    await useGameStore.getState().restoreCheckpointAndRefresh('save-1', 'cp-1');
+    expect(useGameStore.getState().transfersHub).toBeNull();
+    expect(useGameStore.getState().financesSummary).toBeNull();
+    expect(useGameStore.getState().shortlistIds).toEqual([]);
+    expect(useGameStore.getState().transferModalTarget).toBeNull();
+    expect(useGameStore.getState().contractModalTarget).toBeNull();
+  });
 });

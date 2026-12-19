@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FREE_AGENT_CLUB_ID,
   POSITION_CODES,
@@ -186,8 +186,11 @@ function AttributeTableCard({
 export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePageProps) {
   const activeSaveId = useGameStore((s) => s.activeSaveId);
   const dashboard = useGameStore((s) => s.dashboard);
+  const transfersHub = useGameStore((s) => s.transfersHub);
+  const transfersHubLoading = useGameStore((s) => s.transfersHubLoading);
   const shortlistIds = useGameStore((s) => s.shortlistIds);
   const transferActionLoading = useGameStore((s) => s.transferActionLoading);
+  const loadTransfersHub = useGameStore((s) => s.loadTransfersHub);
   const openTransferModal = useGameStore((s) => s.openTransferModal);
   const openContractModal = useGameStore((s) => s.openContractModal);
   const toggleShortlist = useGameStore((s) => s.toggleShortlist);
@@ -199,6 +202,7 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
   const [localTransferStatus, setLocalTransferStatus] = useState<TransferStatus>(
     player.transferStatus ?? 'NONE',
   );
+  const hubHydrateKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSelectedRole(getDefaultRoleForPosition(player.primaryPosition));
@@ -234,6 +238,19 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
   );
   const canShortlist = Boolean(userClubId && !isOwnPermanentPlayer && !isLoanOut);
   const isShortlisted = shortlistIds.includes(player.id);
+
+  useEffect(() => {
+    if (transfersHub) {
+      hubHydrateKeyRef.current = null;
+      return;
+    }
+    if (!activeSaveId || !canShortlist || transfersHubLoading) return;
+    const key = `${activeSaveId}:${player.id}`;
+    if (hubHydrateKeyRef.current === key) return;
+    hubHydrateKeyRef.current = key;
+    void loadTransfersHub({ silent: true });
+  }, [activeSaveId, canShortlist, player.id, transfersHub, transfersHubLoading, loadTransfersHub]);
+
   const daysToExpiry =
     currentDate && player.contractExpiry && !isFreeAgent
       ? diffIsoDays(currentDate, player.contractExpiry)
@@ -244,16 +261,22 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
   const handleTransferStatusChange = async (nextStatus: TransferStatus) => {
     setLocalTransferStatus(nextStatus);
     if (!activeSaveId) return;
-    await updatePlayerTransferStatus(player.id, { transferStatus: nextStatus });
+    const res = await updatePlayerTransferStatus(player.id, { transferStatus: nextStatus });
+    if (!res) {
+      setLocalTransferStatus(player.transferStatus ?? 'NONE');
+    }
   };
 
   const handleOfferToClubs = async () => {
     setLocalTransferStatus('TRANSFER_LISTED');
     if (!activeSaveId) return;
-    await updatePlayerTransferStatus(player.id, {
+    const res = await updatePlayerTransferStatus(player.id, {
       transferStatus: 'TRANSFER_LISTED',
       offerToClubs: true,
     });
+    if (!res) {
+      setLocalTransferStatus(player.transferStatus ?? 'NONE');
+    }
   };
 
   const roleDef = selectedRole === 'NONE' ? null : ROLE_DEFINITIONS[selectedRole];

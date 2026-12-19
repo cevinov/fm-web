@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxCategory, InboxMessage, TransferOfferStatus } from '@fm-web/engine';
 import {
   Activity,
@@ -83,7 +83,9 @@ export function InboxPage() {
   const markInboxRead = useGameStore((s) => s.markInboxRead);
   const setActiveTab = useGameStore((s) => s.setActiveTab);
   const transfersHub = useGameStore((s) => s.transfersHub);
+  const transfersHubLoading = useGameStore((s) => s.transfersHubLoading);
   const transferActionLoading = useGameStore((s) => s.transferActionLoading);
+  const loadTransfersHub = useGameStore((s) => s.loadTransfersHub);
   const respondTransferOffer = useGameStore((s) => s.respondTransferOffer);
   const openTransferModal = useGameStore((s) => s.openTransferModal);
   const openContractModal = useGameStore((s) => s.openContractModal);
@@ -92,10 +94,12 @@ export function InboxPage() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
   const [offerActionStatus, setOfferActionStatus] = useState<Record<string, TransferOfferStatus>>({});
+  const hubHydrateKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSelectedMsgId(null);
     setOfferActionStatus({});
+    hubHydrateKeyRef.current = null;
   }, [activeSaveId]);
 
   useEffect(() => {
@@ -118,6 +122,24 @@ export function InboxPage() {
     if (!selectedMsgId) return null;
     return inboxMessages.find((m) => m.id === selectedMsgId) ?? null;
   }, [inboxMessages, selectedMsgId]);
+
+  useEffect(() => {
+    if (transfersHub) {
+      hubHydrateKeyRef.current = null;
+      return;
+    }
+    if (!activeSaveId || !selectedMessage?.relatedOfferId || transfersHubLoading) return;
+    const key = `${activeSaveId}:${selectedMessage.relatedOfferId}`;
+    if (hubHydrateKeyRef.current === key) return;
+    hubHydrateKeyRef.current = key;
+    void loadTransfersHub({ silent: true });
+  }, [
+    activeSaveId,
+    selectedMessage?.relatedOfferId,
+    transfersHub,
+    transfersHubLoading,
+    loadTransfersHub,
+  ]);
 
   const handleSelectMessage = (msg: InboxMessage) => {
     setSelectedMsgId(msg.id);
