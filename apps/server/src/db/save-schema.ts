@@ -2,7 +2,7 @@ import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm
 
 export const metaState = sqliteTable('meta_state', {
   id: integer('id').primaryKey(),
-  schemaVersion: integer('schema_version').notNull().default(2),
+  schemaVersion: integer('schema_version').notNull().default(3),
   seed: integer('seed').notNull(),
   seasonYear: integer('season_year').notNull(),
   currentDate: text('current_date').notNull(),
@@ -10,6 +10,7 @@ export const metaState = sqliteTable('meta_state', {
   managerName: text('manager_name').notNull(),
   seasonHistoryJson: text('season_history_json'),
   managerStateJson: text('manager_state_json'),
+  revealAttributes: integer('reveal_attributes').notNull().default(0),
   updatedAt: integer('updated_at').notNull(),
 });
 
@@ -432,6 +433,8 @@ export const scoutingAssignments = sqliteTable(
     scoutStaffId: text('scout_staff_id').notNull(),
     targetType: text('target_type').notNull(),
     targetId: text('target_id').notNull(),
+    focusPosition: text('focus_position'),
+    focusMaxAge: integer('focus_max_age'),
     knowledgePct: integer('knowledge_pct').notNull().default(0),
     reportJson: text('report_json'),
     status: text('status').notNull(),
@@ -443,6 +446,112 @@ export const scoutingAssignments = sqliteTable(
     index('idx_scouting_target_id').on(table.targetId),
   ],
 );
+
+export const scoutingKnowledge = sqliteTable(
+  'scouting_knowledge',
+  {
+    clubId: text('club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    knowledgePct: integer('knowledge_pct').notNull().default(0),
+    updatedDate: text('updated_date').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.clubId, table.playerId] }),
+    index('idx_scouting_knowledge_club_id').on(table.clubId),
+  ],
+);
+
+export const trainingPlans = sqliteTable('training_plans', {
+  clubId: text('club_id').primaryKey(),
+  focus: text('focus').notNull(),
+  intensity: text('intensity').notNull(),
+  updatedDate: text('updated_date').notNull(),
+});
+
+export const playerTrainingFocus = sqliteTable(
+  'player_training_focus',
+  {
+    playerId: text('player_id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    focusArea: text('focus_area').notNull(),
+    targetPosition: text('target_position'),
+    updatedDate: text('updated_date').notNull(),
+  },
+  (table) => [index('idx_player_training_focus_club_id').on(table.clubId)],
+);
+
+export const developmentLog = sqliteTable(
+  'development_log',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    date: text('date').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    attributeKey: text('attribute_key').notNull(),
+    oldValue: integer('old_value').notNull(),
+    newValue: integer('new_value').notNull(),
+    delta: integer('delta').notNull(),
+    reason: text('reason').notNull(),
+  },
+  (table) => [
+    index('idx_dev_log_club_id').on(table.clubId),
+    index('idx_dev_log_player_id').on(table.playerId),
+  ],
+);
+
+export const u21Fixtures = sqliteTable(
+  'u21_fixtures',
+  {
+    id: text('id').primaryKey(),
+    leagueId: text('league_id').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    round: integer('round').notNull(),
+    date: text('date').notNull(),
+    homeClubId: text('home_club_id').notNull(),
+    awayClubId: text('away_club_id').notNull(),
+    status: text('status').notNull(),
+    homeGoals: integer('home_goals'),
+    awayGoals: integer('away_goals'),
+  },
+  (table) => [
+    index('idx_u21_fixtures_league_id').on(table.leagueId),
+    index('idx_u21_fixtures_date').on(table.date),
+  ],
+);
+
+export const youthIntakes = sqliteTable(
+  'youth_intakes',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    intakeDate: text('intake_date').notNull(),
+    playerJson: text('player_json').notNull(),
+    status: text('status').notNull(),
+  },
+  (table) => [index('idx_youth_intakes_club_id').on(table.clubId)],
+);
+
+export const staffCoachingAssignments = sqliteTable(
+  'staff_coaching_assignments',
+  {
+    clubId: text('club_id').notNull(),
+    staffId: text('staff_id').notNull(),
+    category: text('category').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.clubId, table.staffId, table.category] }),
+    index('idx_staff_coaching_club_id').on(table.clubId),
+  ],
+);
+
+export const clubDelegation = sqliteTable('club_delegation', {
+  clubId: text('club_id').primaryKey(),
+  delegateTraining: integer('delegate_training').notNull().default(0),
+  delegateScouting: integer('delegate_scouting').notNull().default(0),
+  delegateU21: integer('delegate_u21').notNull().default(1),
+});
 
 export const playerPromises = sqliteTable(
   'player_promises',
@@ -502,6 +611,14 @@ export const saveSchema = {
   shortlist,
   financeLedger,
   scoutingAssignments,
+  scoutingKnowledge,
+  trainingPlans,
+  playerTrainingFocus,
+  developmentLog,
+  u21Fixtures,
+  youthIntakes,
+  staffCoachingAssignments,
+  clubDelegation,
   playerPromises,
   boardExpectations,
 };
