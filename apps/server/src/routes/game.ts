@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  FREE_AGENT_CLUB_ID,
   findAvailableTakeoverClubs,
   type Club,
   type Fixture,
@@ -27,6 +28,7 @@ import {
   type EnrichedFixture,
 } from '../db/save-queries.js';
 import { runAdvanceBurst, runSeasonRollover } from '../worker/sim-worker.js';
+import { stripAndMaskPlayerForApi } from './masking.js';
 import { updateTacticSchema } from './tactic-schema.js';
 
 const continueBodySchema = z.object({
@@ -99,12 +101,27 @@ export function registerGameRoutes(
       return reply.code(404).send({ error: 'Save not found' });
     }
 
-    const query = req.query as { clubId?: string } | undefined;
+    const query = req.query as { clubId?: string; tier?: string } | undefined;
     const data = getSquadData(config.dataDir, safeSaveId, query?.clubId);
     if (!data) {
       return reply.code(404).send({ error: 'Club not found in save' });
     }
-    return data;
+    const meta = getSaveMetaState(config.dataDir, safeSaveId);
+    const tier = query?.tier?.toUpperCase() ?? 'FIRST_TEAM';
+    let filteredPlayers = data.players;
+    if (tier === 'FIRST_TEAM') {
+      filteredPlayers = data.players.filter((p) => p.squadTier !== 'U21');
+    } else if (tier === 'U21') {
+      filteredPlayers = data.players.filter((p) => p.squadTier === 'U21');
+    }
+    if (data.clubId !== meta.userClubId && !meta.revealAttributes) {
+      const world = loadWorldSnapshot(config.dataDir, safeSaveId);
+      return {
+        ...data,
+        players: filteredPlayers.map((p) => stripAndMaskPlayerForApi(world, meta.userClubId, p)),
+      };
+    }
+    return { ...data, players: filteredPlayers };
   });
 
   app.get('/api/saves/:saveId/players/:playerId', async (req, reply) => {
@@ -121,7 +138,84 @@ export function registerGameRoutes(
     if (!profile) {
       return reply.code(404).send({ error: 'Player not found' });
     }
-    return profile;
+    const meta = getSaveMetaState(config.dataDir, safeSaveId);
+    const world = loadWorldSnapshot(config.dataDir, safeSaveId);
+    return {
+      player: stripAndMaskPlayerForApi(world, meta.userClubId, profile.player),
+      club: profile.club,
+      isOwnPlayer: profile.player.clubId === meta.userClubId,
+      revealAttributes: Boolean(world.revealAttributes),
+    };
+  });
+
+  app.get('/api/saves/:saveId/search', async (req, reply) => {
+    const { saveId } = req.params as { saveId: string };
+    const safeSaveId = assertSafeId(saveId);
+    if (!saveDbExists(config.dataDir, safeSaveId)) {
+      return reply.code(404).send({ error: 'Save not found' });
+    }
+    const query = req.query as { q?: string } | undefined;
+    const term = (query?.q ?? '').trim().toLowerCase();
+    if (term.length < 2) {
+      return { players: [], clubs: [], staff: [] };
+    }
+
+    const meta = getSaveMetaState(config.dataDir, safeSaveId);
+    const world = loadWorldSnapshot(config.dataDir, safeSaveId);
+    const clubMap = new Map(world.clubs.map((c) => [c.id, c]));
+
+    const players = world.players
+      .filter(
+        (p) =>
+          p.name.toLowerCase().includes(term) ||
+          p.shortName.toLowerCase().includes(term),
+      )
+      .slice(0, 8)
+      .map((p) => {
+        const masked = stripAndMaskPlayerForApi(world, meta.userClubId, p);
+        return {
+          id: p.id,
+          name: p.name,
+          shortName: p.shortName,
+          primaryPosition: p.primaryPosition,
+          age: p.age,
+          clubId: p.clubId,
+          clubName:
+            p.clubId === FREE_AGENT_CLUB_ID ? 'Free Agent' : (clubMap.get(p.clubId)?.name ?? p.clubId),
+          isOwnPlayer: p.clubId === meta.userClubId,
+          knowledgePct: masked.scouting.knowledgePct,
+          isMasked: masked.scouting.isMasked,
+        };
+      });
+
+    const clubs = world.clubs
+      .filter(
+        (c) =>
+          c.name.toLowerCase().includes(term) ||
+          c.shortName.toLowerCase().includes(term),
+      )
+      .slice(0, 6)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        shortName: c.shortName,
+        leagueId: c.leagueId,
+        primaryColor: c.primaryColor,
+        reputation: c.reputation,
+      }));
+
+    const staff = world.staff
+      .filter((s) => s.name.toLowerCase().includes(term))
+      .slice(0, 6)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        role: s.role,
+        clubId: s.clubId,
+        clubName: clubMap.get(s.clubId)?.name ?? 'Staff Market',
+      }));
+
+    return { players, clubs, staff };
   });
 
   app.get('/api/saves/:saveId/tactics', async (req, reply) => {

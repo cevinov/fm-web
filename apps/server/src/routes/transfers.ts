@@ -34,6 +34,7 @@ import type { MetaDb } from '../db/meta-db.js';
 import { assertSafeId } from '../db/paths.js';
 import { getSaveMetaState, loadWorldSnapshot, persistWorldChanges } from '../db/save-db.js';
 import { saveDbExists, withSaveLock } from '../db/save-queries.js';
+import { stripAndMaskPlayerForApi } from './masking.js';
 
 const AGREED_PLAYING_TIME_VALUES = [
   'STAR_PLAYER',
@@ -391,8 +392,9 @@ export function registerTransferRoutes(
       const club = clubMap.get(p.clubId);
       const league = club ? leagueMap.get(club.leagueId) : undefined;
       const nation = club ? nationMap.get(club.nationId) : undefined;
+      const masked = stripAndMaskPlayerForApi(world, userClubId, p);
       return {
-        ...p,
+        ...masked,
         clubName: p.clubId === FREE_AGENT_CLUB_ID ? 'Free Agent' : (club?.name ?? p.clubId),
         clubShortName: p.clubId === FREE_AGENT_CLUB_ID ? 'FA' : (club?.shortName ?? 'CLB'),
         leagueId: club?.leagueId ?? null,
@@ -413,6 +415,7 @@ export function registerTransferRoutes(
       pageSize: q.pageSize,
       totalPages,
       currentDate: world.currentDate,
+      revealAttributes: Boolean(world.revealAttributes),
     };
   });
 

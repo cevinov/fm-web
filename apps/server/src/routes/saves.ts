@@ -33,6 +33,7 @@ const createSaveSchema = z
     packId: z.string().trim().min(1).max(64).optional().nullable(),
     seed: z.number().int().min(1).max(2_147_483_647).optional(),
     seasonYear: z.number().int().min(1990).max(2100).optional(),
+    revealAttributes: z.boolean().optional().default(false),
   })
   .refine((v) => Boolean(v.clubSlotKey || v.clubId), {
     message: 'Either clubSlotKey or clubId is required',
@@ -106,9 +107,10 @@ export function registerSaveRoutes(
     }
 
     if (!world.tactics[club.id]) {
-      const squad = world.players.filter((p) => p.clubId === club.id);
+      const squad = world.players.filter((p) => p.clubId === club.id && p.squadTier !== 'U21');
       world.tactics[club.id] = createDefaultTactic(club.id, squad);
     }
+    world.revealAttributes = Boolean(input.revealAttributes);
 
     const league = world.leagues.find((l) => l.id === club.leagueId);
     world.inbox = [
