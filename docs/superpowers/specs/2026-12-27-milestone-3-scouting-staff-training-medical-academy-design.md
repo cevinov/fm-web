@@ -1,7 +1,7 @@
 # FM-Web — Milestone 3: Scouting, Staff, Training, Medical & Youth Academy Design Specification
 
 **Date:** 2026-12-27  
-**Status:** Draft (Pending User Approval)  
+**Status:** Approved (Ready for Implementation Plan)  
 **Parent Spec:** `docs/superpowers/specs/2026-12-18-fm-web-design.md` (Section 6, Section 10 Milestone 3)  
 **Currency / Language / Port:** USD (`$`), English (`EN`) only, single-port Fastify server (default `7779`)
 
@@ -23,7 +23,7 @@ Milestone 3 completes the **club-building, talent-development, and recruitment i
 ## 2. Goals, Non-Goals & Anti-Goals
 
 ### Goals
-- **Staff Hub (`Staff` tab):** Current staff roster across all 10 roles, live **Coach Star Ratings** (Attacking, Defending, Tactical, Technical, Fitness, GK — `0.5–5.0★`) & **Workload** (`Light` / `Average` / `Heavy`), live recomputation of `club.staffSummary` into match readiness, **Staff Market** hiring/contract renewal/mutual termination (updates `finance_ledger` staff wages on the next monthly tick).
+- **Staff Hub (`Staff` tab):** Current staff roster across all 10 roles, live **Coach Star Ratings** (Attacking, Defending, Tactical, Technical, Fitness, GK — `0.5–5.0★`) & **Workload** (`Light` / `Average` / `Heavy`), **explicit coach category assignment** (assign/unassign coaches across the 6 training categories to tune stars & workload), live recomputation of `club.staffSummary` into match readiness, **Staff Market** hiring/contract renewal/mutual termination (updates `finance_ledger` staff wages on the next monthly tick), and **AssMan/DoF Delegation Toggles** (delegate Training, Scouting assignments, or U21 lineup/matches).
 - **Scouting Hub (`Scouting` tab) & Fog-of-War Masking (User Decision — Option 1):**
   - Realistic attribute-range masking on players outside the user's club (`0–24%` wide range, `25–59%` narrow range, `60–89%` tight range + star estimate + est. fee/wage, `90–100%` exact attributes + pros/cons + hidden indicators: Consistency, Important Matches, Injury Proneness).
   - Optional **`revealAttributes`** toggle on **New Career** (default `false` = fog-of-war ON; editable in Scouting settings for existing saves).
@@ -39,6 +39,9 @@ Milestone 3 completes the **club-building, talent-development, and recruitment i
 - **Youth Academy (`Academy` tab):**
   - **U21 Reserve Squad** (`squadTier: 'FIRST_TEAM' | 'U21'`) playing lightweight weekly background U21 league fixtures so prospects gain match sharpness, ratings, and development XP.
   - **Annual Youth Intake (March 15):** Deterministic batch of 6–8 local 15–17yo newgen prospects weighted by `youth` facilities, `youthRecruitment`, `juniorCoaching`, and Head of Youth Development (`HEAD_OF_YOUTH`) — with **Sign Youth Contract** / **Promote to First Team** / **Demote to U21** / **Release**.
+- **Top-Bar Global Search & Club Schedule Polish (Approved Audit Additions):**
+  - Compact **Global Search** input in the top header (`GET /api/saves/:saveId/search?q=`) jumping directly to any Player (masked if un-scouted), Club, or Staff profile from any screen.
+  - **My Club Schedule** filter/view on `CompetitionsPage` showing all of the user club's season fixtures, results, and next match countdown cleanly.
 - **Seamless Save Compatibility:** Existing Milestone 1 & 2 `.db` saves auto-migrate cleanly from schema `v2 → v3` with zero data loss.
 
 ### Non-Goals (Deferred to Milestones 4–5)
@@ -79,9 +82,12 @@ Milestone 3 completes the **club-building, talent-development, and recruitment i
 
 - **Recomputing `club.staffSummary` (`recomputeClubStaffSummary`):**
   - Reuses the exact weighting already used in `world/generator.ts` so hiring/firing any staff member immediately recalculates `coaching`, `tacticalPrep`, `medical`, `sportsScience`, `scouting`, and `youthDev` (1–20), feeding live into `computeMatchReadiness`.
-- **Coach Star Ratings & Workload (`computeCoachingMatrix`):**
-  - Computes `0.5–5.0★` ratings (half-star steps) across 6 training categories (`ATTACKING`, `DEFENDING`, `TACTICAL`, `TECHNICAL`, `FITNESS`, `GOALKEEPING`) from each assigned coach's relevant attributes + `determination`, `levelOfDiscipline`, and `motivating`.
-  - Computes **Workload** per category (`LIGHT` / `AVERAGE` / `HEAVY`) based on active first-team squad size divided by available coaches (more coaches = lighter workload = faster training gain & lower fatigue).
+- **Coach Star Ratings, Explicit Assignments & Workload (`computeCoachingMatrix`):**
+  - Coaches can be explicitly assigned/unassigned to any of the 6 training categories (`ATTACKING`, `DEFENDING`, `TACTICAL`, `TECHNICAL`, `FITNESS`, `GOALKEEPING`) via `staff_coaching_assignments` (default assignments derived from each coach's role on save init/migration).
+  - Computes `0.5–5.0★` ratings (half-star steps) per category from assigned coaches' relevant attributes + `determination`, `levelOfDiscipline`, and `motivating`.
+  - Computes **Workload** per category (`LIGHT` / `AVERAGE` / `HEAVY`) based on active first-team squad size divided by assigned coaches (more coaches = lighter workload = faster training gain & lower fatigue).
+- **Delegation Toggles (`club_delegation`):**
+  - Per-club boolean toggles: `delegateTraining`, `delegateScouting`, `delegateU21` (default `delegateU21: true`, others `false`). When enabled, `advanceOneDay` automatically lets the AssMan adjust weekly training focus toward upcoming opponent / squad fatigue, lets the Chief Scout assign idle scouts to matching targets, and manages U21 lineup rotation cleanly.
 - **Staff Market (`generateStaffMarketPool`):**
   - Seeds ~60 unattached/free-agent staff across all 10 roles (`clubId: 'free-agent-staff'`) with realistic ages, nationalities, 16 FM attributes, and weekly wages (`$1.5K–$85K/wk`), refreshed lightly on July 1 season rollover.
   - **Hire / Renew / Release:** Direct contract offer (weekly wage + `1–4` years); hiring checks wage budget headroom (`club.wageBudgetWeeklyUsd` pool) and adds immediately to `staff`; releasing pays a modest severance fee (4 weeks' wage, logged in `finance_ledger` under `STAFF_WAGES`) and removes from `staff`, immediately recomputing `staffSummary`.
@@ -163,15 +169,20 @@ All Milestone 1 & 2 tables stay intact. `ensureMilestone3Schema(sqlite)` upgrade
 - **`development_log`** *(new)*: `id`, `club_id`, `player_id`, `date`, `season_year`, `attribute_key`, `old_value`, `new_value`, `delta`, `reason`.
 - **`u21_fixtures`** *(new)*: `id`, `league_id`, `season_year`, `round`, `date`, `home_club_id`, `away_club_id`, `status`, `home_goals`, `away_goals`.
 - **`youth_intakes`** *(new)*: `id`, `club_id`, `season_year`, `intake_date`, `player_json`, `status` (`'PENDING' | 'SIGNED_U21' | 'PROMOTED' | 'RELEASED'`).
+- **`staff_coaching_assignments`** *(new)*: `club_id`, `staff_id`, `category` (`'ATTACKING' | 'DEFENDING' | 'TACTICAL' | 'TECHNICAL' | 'FITNESS' | 'GOALKEEPING'`), PK `(club_id, staff_id, category)`.
+- **`club_delegation`** *(new)*: `club_id` (PK), `delegate_training`, `delegate_scouting`, `delegate_u21`.
 
 `Player.extras_json` adds optional fields: `squadTier`, `isYouthContract`, `devXp`, `restDaysRemaining`, `lightRehab`, `playThroughKnock`.
-`WorldSnapshot` adds optional fields: `revealAttributes?`, `scoutingAssignments?`, `scoutingKnowledge?`, `trainingPlans?`, `playerTrainingFocus?`, `developmentLog?`, `u21Fixtures?`, `youthIntakes?`.
+`WorldSnapshot` adds optional fields: `revealAttributes?`, `scoutingAssignments?`, `scoutingKnowledge?`, `trainingPlans?`, `playerTrainingFocus?`, `developmentLog?`, `u21Fixtures?`, `youthIntakes?`, `staffCoachingAssignments?`, `clubDelegation?`.
 
 ### 5.7 API Surface (`apps/server/src/routes/`)
 
 - **`saves.ts`:** Accept optional `revealAttributes?: boolean` on `POST /api/saves`.
 - **`staff.ts`:**
-  - `GET /api/saves/:saveId/staff` — club staff, role limits, live `coachingMatrix` (stars + workload), `staffSummary`, staff market pool, wage budget headroom.
+  - `GET /api/saves/:saveId/staff` — club staff, role limits, live `coachingMatrix` (stars + workload + explicit category assignments), `delegation`, `staffSummary`, staff market pool, wage budget headroom.
+  - `PUT /api/saves/:saveId/staff/:staffId/assignments` — assign/unassign a coach across the 6 training categories (live recomputes stars & workload).
+  - `PUT /api/saves/:saveId/staff/delegation` — update `delegateTraining`, `delegateScouting`, `delegateU21`.
+  - `GET /api/saves/:saveId/search?q=` — fast global search returning matching Players (masked when `!revealAttributes`), Clubs, and Staff.
   - `POST /api/saves/:saveId/staff/hire` — hire staff from market (validates role cap & wage budget, recomputes `staffSummary`).
   - `PUT /api/saves/:saveId/staff/:staffId/renew` — renew staff contract.
   - `DELETE /api/saves/:saveId/staff/:staffId` — release staff (pays 4-week severance, recomputes `staffSummary`).
@@ -197,6 +208,8 @@ All Milestone 1 & 2 tables stay intact. `ensureMilestone3Schema(sqlite)` upgrade
 
 - **New Sidebar Tabs** (compact grouped FM sidebar): **Staff**, **Scouting**, **Training**, **Medical**, **Academy** (plus subtle badge on **Academy** when a March Youth Intake has pending candidates, and on **Medical** when players are injured/critical).
 - **New Career Modal (`SaveManagerPage.tsx`):** Add a clean **"Reveal All Attributes (Disable Fog-of-War)"** toggle (default OFF).
+- **Top Bar Global Search (`AppShell.tsx`):** Compact search input querying `/api/saves/:saveId/search?q=` with instant dropdown jumping directly to any Player (masked if un-scouted), Club, or Staff member.
+- **Competitions Schedule View (`CompetitionsPage.tsx`):** Add a **My Club Schedule** tab/filter listing all of the user club's season fixtures, results, and next-match countdown in one chronological view.
 - **Pages:**
   - `StaffPage.tsx` (Current Staff | Coaching Matrix ★ & Workload | Staff Market + hire/renew/release modal).
   - `ScoutingPage.tsx` (Assignments | Scouted Reports | Compare Players side-by-side + Reveal Attributes toggle).
