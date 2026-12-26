@@ -1,27 +1,37 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
   Award,
+  Binoculars,
   BookmarkPlus,
   BookOpen,
   Calendar,
   ChevronRight,
+  Dumbbell,
   Flame,
   FolderOpen,
+  GraduationCap,
   Inbox,
   Landmark,
   LogOut,
   Menu,
   Play,
+  Search,
   Shield,
+  Stethoscope,
   Trophy,
   Tv,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
 import type { TransferWindowStatus } from '@fm-web/engine';
-import type { EnrichedFixture, ManagerPerformanceSummary } from '../../api/client.js';
+import type {
+  EnrichedFixture,
+  GlobalSearchResponse,
+  ManagerPerformanceSummary,
+} from '../../api/client.js';
 import type { NavTab } from '../../store/gameStore.js';
 import { formatFixtureCountdown } from '../../utils/format.js';
 import { ClubBadge } from '../common/ClubBadge.js';
@@ -37,6 +47,8 @@ export interface AppShellProps {
   nextFixture?: EnrichedFixture | null;
   unreadCount: number;
   activeTransferAlertsCount?: number;
+  criticalMedicalCount?: number;
+  pendingIntakeCount?: number;
   managerPerformance?: ManagerPerformanceSummary | null;
   transferWindow?: TransferWindowStatus | null;
   activeTab: NavTab;
@@ -50,6 +62,10 @@ export interface AppShellProps {
   onQuickCheckpoint?: () => void;
   checkpointSaving?: boolean;
   onLogout?: () => void;
+  onGlobalSearch?: (q: string) => Promise<GlobalSearchResponse>;
+  onSelectSearchPlayer?: (playerId: string) => void;
+  onSelectSearchClub?: (leagueId: string) => void;
+  onSelectSearchStaff?: () => void;
   statusBanner?: ReactNode;
   children: ReactNode;
 }
@@ -77,6 +93,8 @@ export function AppShell({
   nextFixture,
   unreadCount,
   activeTransferAlertsCount = 0,
+  criticalMedicalCount = 0,
+  pendingIntakeCount = 0,
   managerPerformance,
   transferWindow,
   activeTab,
@@ -90,10 +108,37 @@ export function AppShell({
   onQuickCheckpoint,
   checkpointSaving = false,
   onLogout,
+  onGlobalSearch,
+  onSelectSearchPlayer,
+  onSelectSearchClub,
+  onSelectSearchStaff,
   statusBanner,
   children,
 }: AppShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<GlobalSearchResponse | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    if (!onGlobalSearch || searchQuery.trim().length < 2) {
+      setSearchResults(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void onGlobalSearch(searchQuery.trim()).then((res) => {
+        if (!cancelled) {
+          setSearchResults(res);
+          setSearchOpen(true);
+        }
+      });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [onGlobalSearch, searchQuery]);
 
   const navItems: NavItemConfig[] = [
     { id: 'inbox', label: 'Inbox', icon: Inbox, badge: unreadCount > 0 ? unreadCount : undefined },
@@ -105,6 +150,21 @@ export function AppShell({
       icon: ArrowLeftRight,
       badge: activeTransferAlertsCount > 0 ? activeTransferAlertsCount : undefined,
       highlight: Boolean(transferWindow?.isDeadlineDay),
+    },
+    { id: 'scouting', label: 'Scouting', icon: Binoculars },
+    { id: 'staff', label: 'Staff', icon: UserCog },
+    { id: 'training', label: 'Training', icon: Dumbbell },
+    {
+      id: 'medical',
+      label: 'Medical',
+      icon: Stethoscope,
+      badge: criticalMedicalCount > 0 ? criticalMedicalCount : undefined,
+    },
+    {
+      id: 'academy',
+      label: 'Academy',
+      icon: GraduationCap,
+      badge: pendingIntakeCount > 0 ? pendingIntakeCount : undefined,
     },
     { id: 'finances', label: 'Finances', icon: Landmark },
     { id: 'competitions', label: 'Competitions', icon: Trophy },
@@ -321,6 +381,111 @@ export function AppShell({
                   <span className="fm-tabular text-[11px] text-slate-400 hidden lg:inline">
                     {nextFixture.date}
                   </span>
+                </div>
+              ) : null}
+
+              {onGlobalSearch ? (
+                <div className="relative hidden md:block">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="search"
+                    aria-label="Global search"
+                    placeholder="Search player, club, staff..."
+                    value={searchQuery}
+                    onFocus={() => searchResults && setSearchOpen(true)}
+                    onBlur={() => window.setTimeout(() => setSearchOpen(false), 180)}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-52 lg:w-64 rounded-md border border-[#243045] bg-[#0c111b] pl-8 pr-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                  {searchOpen && searchResults ? (
+                    <div
+                      data-testid="global-search-dropdown"
+                      className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-80 overflow-y-auto rounded-lg border border-[#2c3b55] bg-[#0f1521] p-2 shadow-2xl space-y-2 text-xs"
+                    >
+                      {searchResults.players.length === 0 &&
+                      searchResults.clubs.length === 0 &&
+                      searchResults.staff.length === 0 ? (
+                        <div className="px-2 py-2 text-center text-slate-500">No matches found</div>
+                      ) : null}
+                      {searchResults.players.length > 0 ? (
+                        <div>
+                          <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Players
+                          </div>
+                          {searchResults.players.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setSearchOpen(false);
+                                setSearchQuery('');
+                                onSelectSearchPlayer?.(p.id);
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-[#192335]"
+                            >
+                              <span className="truncate font-medium text-slate-100">
+                                {p.name}{' '}
+                                <span className="text-slate-400">({p.primaryPosition}, {p.age})</span>
+                              </span>
+                              <span className="shrink-0 text-[10px] text-slate-400">
+                                {p.clubName}
+                                {p.isMasked ? ` · ${p.knowledgePct}%` : ''}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      {searchResults.clubs.length > 0 ? (
+                        <div>
+                          <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Clubs
+                          </div>
+                          {searchResults.clubs.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setSearchOpen(false);
+                                setSearchQuery('');
+                                onSelectSearchClub?.(c.leagueId);
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-[#192335]"
+                            >
+                              <span className="truncate font-medium text-slate-100">{c.name}</span>
+                              <span className="shrink-0 text-[10px] text-slate-400">{c.shortName}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      {searchResults.staff.length > 0 ? (
+                        <div>
+                          <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Staff
+                          </div>
+                          {searchResults.staff.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setSearchOpen(false);
+                                setSearchQuery('');
+                                onSelectSearchStaff?.();
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-[#192335]"
+                            >
+                              <span className="truncate font-medium text-slate-100">{s.name}</span>
+                              <span className="shrink-0 text-[10px] text-slate-400">
+                                {s.role.replace(/_/g, ' ')}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

@@ -4,24 +4,43 @@ import type {
   BoardExpectation,
   BoardExpectationStatus,
   Club,
+  ClubDelegationSettings,
   ClubFinancesSummary,
+  ClubTrainingPlan,
+  CoachingCategory,
+  CoachingMatrixEntry,
   ContractNegotiation,
   ContractNegotiationType,
   DayTickStopReason,
+  DevelopmentLogEntry,
   FfpSummary,
   Fixture,
   InboxMessage,
   InstallmentSchedule,
   League,
   ManagerPerformanceState,
+  MaskedPlayerView,
+  MedicalActionType,
   Nation,
   PendingTransfer,
   Player,
+  PlayerComparisonResult,
+  PlayerFocusArea,
+  PlayerInjuryRiskReport,
+  PlayerTrainingFocus,
   PlayerValuation,
   PositionCode,
+  ScoutingAssignment,
+  ScoutingTargetType,
   ShortlistEntry,
+  SquadTier,
+  StaffCoachingAssignment,
+  StaffProfile,
+  StaffRole,
   StandingRow,
   Tactic,
+  TrainingFocus,
+  TrainingIntensity,
   TransferBonusTerms,
   TransferClause,
   TransferHistoryEntry,
@@ -31,7 +50,15 @@ import type {
   TransferOfferType,
   TransferStatus,
   TransferWindowStatus,
+  U21Fixture,
+  YouthIntakeCandidate,
+  YouthIntakeDecision,
+  YouthIntakeStatus,
 } from '@fm-web/engine';
+
+export type ApiPlayerProfile = Player & {
+  scouting?: MaskedPlayerView;
+};
 
 export interface AuthStatusResponse {
   needsSetup: boolean;
@@ -178,6 +205,143 @@ export interface DashboardPayload {
   ffpStatus?: FfpSummary;
   managerPerformance?: ManagerPerformanceSummary;
   availableTakeoverClubs?: Club[];
+  pendingIntakeCount?: number;
+  criticalMedicalCount?: number;
+  revealAttributes?: boolean;
+}
+
+export interface GlobalSearchPlayerHit {
+  id: string;
+  name: string;
+  shortName: string;
+  primaryPosition: PositionCode;
+  age: number;
+  clubId: string;
+  clubName: string;
+  isOwnPlayer: boolean;
+  knowledgePct: number;
+  isMasked: boolean;
+}
+
+export interface GlobalSearchClubHit {
+  id: string;
+  name: string;
+  shortName: string;
+  leagueId: string;
+  primaryColor: string;
+  reputation: number;
+}
+
+export interface GlobalSearchStaffHit {
+  id: string;
+  name: string;
+  role: StaffRole;
+  clubId: string;
+  clubName: string;
+}
+
+export interface GlobalSearchResponse {
+  players: GlobalSearchPlayerHit[];
+  clubs: GlobalSearchClubHit[];
+  staff: GlobalSearchStaffHit[];
+}
+
+export interface StaffHubResponse {
+  clubId: string;
+  staff: StaffProfile[];
+  roleCaps: Record<StaffRole, number>;
+  staffSummary: Club['staffSummary'];
+  coachingMatrix: CoachingMatrixEntry[];
+  coachingAssignments: StaffCoachingAssignment[];
+  delegation: ClubDelegationSettings;
+  market: StaffProfile[];
+  wageBudgetWeeklyUsd: number;
+  committedWagesWeeklyUsd: number;
+  wageHeadroomWeeklyUsd: number;
+  clubBalanceUsd: number;
+}
+
+export interface EnrichedScoutingAssignment extends ScoutingAssignment {
+  scoutName: string;
+  targetLabel: string;
+}
+
+export interface ScoutedReportRow extends ApiPlayerProfile {
+  clubName: string;
+  updatedDate: string;
+}
+
+export interface ScoutingHubResponse {
+  clubId: string;
+  revealAttributes: boolean;
+  scouts: StaffProfile[];
+  assignments: EnrichedScoutingAssignment[];
+  reports: ScoutedReportRow[];
+  leagues: Array<{ id: string; name: string; tier: 1 | 2 }>;
+  nations: Array<{ id: string; code: string; name: string }>;
+}
+
+export interface PlayerComparisonResponse extends PlayerComparisonResult {
+  revealAttributes: boolean;
+}
+
+export interface TrainingSquadRow {
+  id: string;
+  name: string;
+  shortName: string;
+  age: number;
+  primaryPosition: PositionCode;
+  squadTier: SquadTier;
+  condition: number;
+  fatigue: number;
+  sharpness: number;
+  ca: number;
+  pa: number;
+  devXp: number;
+  focus: PlayerTrainingFocus | null;
+}
+
+export interface TrainingHubResponse {
+  clubId: string;
+  trainingFacility: number;
+  teamPlan: ClubTrainingPlan;
+  coachingMatrix: CoachingMatrixEntry[];
+  players: TrainingSquadRow[];
+  developmentLog: Array<DevelopmentLogEntry & { playerName: string }>;
+}
+
+export interface MedicalHubResponse {
+  clubId: string;
+  medicalFacility: number;
+  staffMedical: number;
+  staffSportsScience: number;
+  recoveryMultiplier: number;
+  trainingIntensity: TrainingIntensity;
+  medicalStaff: StaffProfile[];
+  players: PlayerInjuryRiskReport[];
+  criticalCount: number;
+  injuredCount: number;
+}
+
+export interface AcademyHubResponse {
+  clubId: string;
+  facilities: {
+    youth: number;
+    youthRecruitment: number;
+    juniorCoaching: number;
+  };
+  headOfYouth: StaffProfile | null;
+  u21Squad: Player[];
+  eligibleToDemote: Array<{
+    id: string;
+    name: string;
+    age: number;
+    primaryPosition: PositionCode;
+  }>;
+  u21Table: StandingRow[];
+  u21Fixtures: Array<U21Fixture & { homeClubName: string; awayClubName: string }>;
+  youthIntakes: YouthIntakeCandidate[];
+  pendingIntakeCount: number;
 }
 
 export interface InboxResponse {
@@ -638,6 +802,7 @@ export const apiClient = {
     clubId?: string;
     packId?: string | null;
     seasonYear?: number;
+    revealAttributes?: boolean;
   }): Promise<{ saveId: string; save: SaveSummary }> {
     return requestJson<{ saveId: string; save: SaveSummary }>('/api/saves', {
       method: 'POST',
@@ -1026,6 +1191,204 @@ export const apiClient = {
         method: 'POST',
         body: JSON.stringify({ clubId }),
       },
+    );
+  },
+
+  globalSearch(saveId: string, q: string): Promise<GlobalSearchResponse> {
+    return requestJson<GlobalSearchResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/search?q=${encodeURIComponent(q)}`,
+    );
+  },
+
+  getStaffHub(saveId: string, role?: string): Promise<StaffHubResponse> {
+    const qs = role ? `?role=${encodeURIComponent(role)}` : '';
+    return requestJson<StaffHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/staff${qs}`,
+    );
+  },
+
+  updateStaffAssignments(
+    saveId: string,
+    staffId: string,
+    categories: CoachingCategory[],
+  ): Promise<{
+    ok: boolean;
+    coachingAssignments: StaffCoachingAssignment[];
+    coachingMatrix: CoachingMatrixEntry[];
+  }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/staff/${encodeURIComponent(staffId)}/assignments`,
+      { method: 'PUT', body: JSON.stringify({ categories }) },
+    );
+  },
+
+  updateDelegation(
+    saveId: string,
+    body: Partial<Pick<ClubDelegationSettings, 'delegateTraining' | 'delegateScouting' | 'delegateU21'>>,
+  ): Promise<{ ok: boolean; delegation: ClubDelegationSettings }> {
+    return requestJson(`/api/saves/${encodeURIComponent(saveId)}/staff/delegation`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  hireStaff(
+    saveId: string,
+    body: { staffId: string; wageWeeklyUsd: number; contractYears: number },
+  ): Promise<{ ok: boolean; staff: StaffProfile; staffSummary: Club['staffSummary'] }> {
+    return requestJson(`/api/saves/${encodeURIComponent(saveId)}/staff/hire`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  renewStaff(
+    saveId: string,
+    staffId: string,
+    body: { wageWeeklyUsd: number; contractYears: number },
+  ): Promise<{ ok: boolean; staff: StaffProfile }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/staff/${encodeURIComponent(staffId)}/renew`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    );
+  },
+
+  releaseStaff(
+    saveId: string,
+    staffId: string,
+  ): Promise<{
+    ok: boolean;
+    severanceUsd: number;
+    clubBalanceUsd: number;
+    staffSummary: Club['staffSummary'];
+  }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/staff/${encodeURIComponent(staffId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  getScoutingHub(saveId: string): Promise<ScoutingHubResponse> {
+    return requestJson<ScoutingHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/scouting`,
+    );
+  },
+
+  createScoutingAssignment(
+    saveId: string,
+    body: {
+      scoutStaffId: string;
+      targetType: ScoutingTargetType;
+      targetId: string;
+      focusPosition?: PositionCode | null;
+      focusMaxAge?: number | null;
+    },
+  ): Promise<{ ok: boolean; assignment: ScoutingAssignment }> {
+    return requestJson(`/api/saves/${encodeURIComponent(saveId)}/scouting/assignments`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  cancelScoutingAssignment(
+    saveId: string,
+    assignmentId: string,
+  ): Promise<{ ok: boolean; assignment: ScoutingAssignment }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/scouting/assignments/${encodeURIComponent(assignmentId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  updateScoutingSettings(
+    saveId: string,
+    revealAttributes: boolean,
+  ): Promise<{ ok: boolean; revealAttributes: boolean }> {
+    return requestJson(`/api/saves/${encodeURIComponent(saveId)}/scouting/settings`, {
+      method: 'PUT',
+      body: JSON.stringify({ revealAttributes }),
+    });
+  },
+
+  comparePlayers(
+    saveId: string,
+    playerA: string,
+    playerB: string,
+  ): Promise<PlayerComparisonResponse> {
+    return requestJson<PlayerComparisonResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/scouting/compare?playerA=${encodeURIComponent(playerA)}&playerB=${encodeURIComponent(playerB)}`,
+    );
+  },
+
+  getTrainingHub(saveId: string): Promise<TrainingHubResponse> {
+    return requestJson<TrainingHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/training`,
+    );
+  },
+
+  updateTeamTraining(
+    saveId: string,
+    body: { focus: TrainingFocus; intensity: TrainingIntensity },
+  ): Promise<{ ok: boolean; teamPlan: ClubTrainingPlan }> {
+    return requestJson(`/api/saves/${encodeURIComponent(saveId)}/training/team`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updatePlayerTraining(
+    saveId: string,
+    playerId: string,
+    body: { focusArea: PlayerFocusArea; targetPosition?: PositionCode | null },
+  ): Promise<{ ok: boolean; focus: PlayerTrainingFocus }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/training/players/${encodeURIComponent(playerId)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    );
+  },
+
+  getMedicalHub(saveId: string): Promise<MedicalHubResponse> {
+    return requestJson<MedicalHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/medical`,
+    );
+  },
+
+  applyMedicalAction(
+    saveId: string,
+    playerId: string,
+    body: { action: MedicalActionType; days?: number; enabled?: boolean },
+  ): Promise<{ ok: boolean; report: PlayerInjuryRiskReport }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/medical/players/${encodeURIComponent(playerId)}/action`,
+      { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+
+  getAcademyHub(saveId: string): Promise<AcademyHubResponse> {
+    return requestJson<AcademyHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/academy`,
+    );
+  },
+
+  setPlayerSquadTier(
+    saveId: string,
+    playerId: string,
+    tier: SquadTier,
+  ): Promise<{ ok: boolean; player: Player }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/academy/players/${encodeURIComponent(playerId)}/tier`,
+      { method: 'POST', body: JSON.stringify({ tier }) },
+    );
+  },
+
+  decideYouthIntake(
+    saveId: string,
+    intakeId: string,
+    decision: YouthIntakeDecision,
+  ): Promise<{ ok: boolean; status: YouthIntakeStatus; player: Player | null }> {
+    return requestJson(
+      `/api/saves/${encodeURIComponent(saveId)}/academy/intake/${encodeURIComponent(intakeId)}/decision`,
+      { method: 'POST', body: JSON.stringify({ decision }) },
     );
   },
 };

@@ -4,7 +4,7 @@ import { Calendar, Trophy } from 'lucide-react';
 import { useGameStore } from '../store/gameStore.js';
 import { formatSeasonLabel } from '../utils/format.js';
 
-type FixtureTab = 'UPCOMING' | 'RESULTS';
+type FixtureTab = 'UPCOMING' | 'RESULTS' | 'MY_CLUB';
 
 function getZoneRowStyle(zone: StandingRow['zone']): {
   borderClass: string;
@@ -111,6 +111,21 @@ export function CompetitionsPage() {
       .sort((a, b) => b.date.localeCompare(a.date) || b.round - a.round)
       .slice(0, 40);
   }, [details]);
+
+  const myClubSchedule = useMemo(() => {
+    if (!details) return [];
+    return details.fixtures
+      .filter((f) => f.homeClubId === details.userClubId || f.awayClubId === details.userClubId)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date) || a.round - b.round);
+  }, [details]);
+
+  const activeFixtures =
+    fixtureTab === 'UPCOMING'
+      ? upcomingFixtures
+      : fixtureTab === 'RESULTS'
+        ? recentResults
+        : myClubSchedule;
 
   const clubColorMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -341,7 +356,7 @@ export function CompetitionsPage() {
                 <button
                   type="button"
                   onClick={() => setFixtureTab('UPCOMING')}
-                  className={`rounded px-2.5 py-1 text-[11px] font-semibold ${
+                  className={`rounded px-2 py-1 text-[11px] font-semibold ${
                     fixtureTab === 'UPCOMING'
                       ? 'bg-[#1d293d] text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -352,7 +367,7 @@ export function CompetitionsPage() {
                 <button
                   type="button"
                   onClick={() => setFixtureTab('RESULTS')}
-                  className={`rounded px-2.5 py-1 text-[11px] font-semibold ${
+                  className={`rounded px-2 py-1 text-[11px] font-semibold ${
                     fixtureTab === 'RESULTS'
                       ? 'bg-[#1d293d] text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -360,18 +375,31 @@ export function CompetitionsPage() {
                 >
                   Results ({recentResults.length})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setFixtureTab('MY_CLUB')}
+                  className={`rounded px-2 py-1 text-[11px] font-semibold ${
+                    fixtureTab === 'MY_CLUB'
+                      ? 'bg-sky-600/80 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  My Club ({myClubSchedule.length})
+                </button>
               </div>
             </div>
 
             <div className="flex-1 max-h-[560px] overflow-y-auto divide-y divide-[#1b2333]">
-              {(fixtureTab === 'UPCOMING' ? upcomingFixtures : recentResults).length === 0 ? (
+              {activeFixtures.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500">
                   {fixtureTab === 'UPCOMING'
                     ? 'No upcoming fixtures scheduled.'
-                    : 'No completed results yet.'}
+                    : fixtureTab === 'RESULTS'
+                      ? 'No completed results yet.'
+                      : 'No club fixtures found in this competition.'}
                 </div>
               ) : (
-                (fixtureTab === 'UPCOMING' ? upcomingFixtures : recentResults).map((fix) => {
+                activeFixtures.map((fix) => {
                   const involvesUser =
                     fix.homeClubId === details.userClubId ||
                     fix.awayClubId === details.userClubId;

@@ -233,7 +233,7 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       expect(dash.json().managerName).toBe('Alex');
       expect(dash.json().nextFixture).toBeTruthy();
 
-      // Squad + Player Profile
+      // Squad + Player Profile (default FIRST_TEAM excludes U21 reserves; tier=ALL returns full club roster)
       const squadRes = await app.inject({
         method: 'GET',
         url: `/api/saves/${saveId}/squad`,
@@ -241,8 +241,16 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       });
       expect(squadRes.statusCode).toBe(200);
       const { players, tactic } = squadRes.json();
-      expect(players.length).toBeGreaterThanOrEqual(26);
+      expect(players.length).toBeGreaterThanOrEqual(22);
       expect(tactic.slots).toHaveLength(11);
+
+      const allSquadRes = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${saveId}/squad?tier=ALL`,
+        headers: { cookie },
+      });
+      expect(allSquadRes.statusCode).toBe(200);
+      expect(allSquadRes.json().players.length).toBeGreaterThanOrEqual(26);
 
       const playerRes = await app.inject({
         method: 'GET',

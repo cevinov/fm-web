@@ -15,6 +15,7 @@ import type {
 import {
   apiClient,
   ApiError,
+  type ApiPlayerProfile,
   type CompetitionDetailsResponse,
   type CreateTransferOfferPayload,
   type CreateTransferOfferResponse,
@@ -44,6 +45,11 @@ export type NavTab =
   | 'squad'
   | 'tactics'
   | 'transfers'
+  | 'staff'
+  | 'scouting'
+  | 'training'
+  | 'medical'
+  | 'academy'
   | 'finances'
   | 'competitions'
   | 'match'
@@ -132,7 +138,7 @@ export interface GameStoreState {
   squadTactic: Tactic | null;
   squadLoading: boolean;
   selectedPlayerId: string | null;
-  selectedPlayerProfile: Player | null;
+  selectedPlayerProfile: ApiPlayerProfile | null;
   selectedPlayerClub: Club | null;
   playerProfileLoading: boolean;
   tacticSaving: boolean;
@@ -168,6 +174,7 @@ export interface GameStoreState {
     clubSlotKey: string;
     packId: string | null;
     seasonYear?: number;
+    revealAttributes?: boolean;
   }) => Promise<SaveSummary | null>;
   deleteSave: (saveId: string) => Promise<void>;
 
