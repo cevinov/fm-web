@@ -22,6 +22,20 @@ import type {
 } from '../types/domain.js';
 import type { MatchReport } from '../types/match.js';
 import type { Tactic } from '../types/tactics.js';
+import {
+  generateAnnualYouthIntake,
+  simulateU21FixturesForDate,
+} from '../academy/academy.js';
+import { assessPlayerInjuryRisk } from '../medical/medical.js';
+import {
+  advanceScoutingAssignments,
+  applyDelegatedScouting,
+} from '../scouting/scouting.js';
+import {
+  applyDelegatedTraining,
+  getOrDefaultClubTrainingPlan,
+  processWeeklyTraining,
+} from '../training/training.js';
 import { createDefaultManagerState } from '../world/generator.js';
 import {
   applyMonthlyFinanceManagerCheck,
@@ -146,6 +160,38 @@ function cloneMilestone2State(world: WorldSnapshot): Pick<
             : null,
         }
       : createDefaultManagerState(),
+  };
+}
+
+function isUtcMonday(isoDate: string): boolean {
+  const [y, m, d] = isoDate.split('-').map((n) => Number.parseInt(n, 10));
+  return new Date(Date.UTC(y, (m || 1) - 1, d || 1)).getUTCDay() === 1;
+}
+
+function cloneMilestone3State(world: WorldSnapshot): Pick<
+  WorldSnapshot,
+  | 'revealAttributes'
+  | 'scoutingAssignments'
+  | 'scoutingKnowledge'
+  | 'trainingPlans'
+  | 'playerTrainingFocus'
+  | 'developmentLog'
+  | 'u21Fixtures'
+  | 'youthIntakes'
+  | 'staffCoachingAssignments'
+  | 'clubDelegation'
+> {
+  return {
+    revealAttributes: Boolean(world.revealAttributes),
+    scoutingAssignments: (world.scoutingAssignments ?? []).map((a) => ({ ...a })),
+    scoutingKnowledge: (world.scoutingKnowledge ?? []).map((k) => ({ ...k })),
+    trainingPlans: (world.trainingPlans ?? []).map((t) => ({ ...t })),
+    playerTrainingFocus: (world.playerTrainingFocus ?? []).map((f) => ({ ...f })),
+    developmentLog: (world.developmentLog ?? []).map((l) => ({ ...l })),
+    u21Fixtures: (world.u21Fixtures ?? []).map((fx) => ({ ...fx })),
+    youthIntakes: (world.youthIntakes ?? []).map((y) => ({ ...y, player: { ...y.player } })),
+    staffCoachingAssignments: (world.staffCoachingAssignments ?? []).map((a) => ({ ...a })),
+    clubDelegation: (world.clubDelegation ?? []).map((d) => ({ ...d })),
   };
 }
 
@@ -462,6 +508,7 @@ export function advanceOneDay(
         const recoveredFrom = p.injuryType ?? 'injury';
         p.injuryType = null;
         p.knockSeverity = 0;
+        p.playThroughKnock = false;
         p.condition = clamp(Math.max(p.condition, 78), 70, 88);
         p.sharpness = clamp(round1(p.sharpness - 4), 42, 100);
 
@@ -482,12 +529,21 @@ export function advanceOneDay(
     } else {
       if (p.knockSeverity > 0) {
         p.knockSeverity = Math.max(0, p.knockSeverity - 1) as 0 | 1 | 2;
+        if (p.knockSeverity === 0) {
+          p.playThroughKnock = false;
+        }
       }
 
-      const condRec = 7.2 * (1 + medicalDelta * 0.28 + natFitDelta * 0.14);
+      const isResting = (p.restDaysRemaining ?? 0) > 0;
+      if (isResting) {
+        p.restDaysRemaining = Math.max(0, (p.restDaysRemaining ?? 0) - 1);
+      }
+
+      const restBonus = isResting ? 1.35 : p.lightRehab ? 1.15 : 1.0;
+      const condRec = 7.2 * restBonus * (1 + medicalDelta * 0.28 + natFitDelta * 0.14);
       p.condition = clamp(round1(p.condition + condRec), 15, 100);
 
-      const fatigueDecay = 5.4 * (1 + medicalDelta * 0.3 + natFitDelta * 0.12);
+      const fatigueDecay = 5.4 * restBonus * (1 + medicalDelta * 0.3 + natFitDelta * 0.12);
       p.fatigue = clamp(round1(p.fatigue - fatigueDecay), 0, 100);
 
       const sharpnessTarget = 64 + trainFac * 0.9;
@@ -509,10 +565,12 @@ export function advanceOneDay(
   }
 
   const m2State = cloneMilestone2State(world);
+  const m3State = cloneMilestone3State(world);
   const nextMatchReports: Record<string, MatchReport> = { ...(world.matchReports ?? {}) };
   const nextWorld: WorldSnapshot = {
     ...world,
     ...m2State,
+    ...m3State,
     currentDate: nextDate,
     clubs: Array.from(clubMap.values()),
     players,
@@ -523,6 +581,39 @@ export function advanceOneDay(
   };
 
   mergeInboxMessages(nextWorld, recoveryInbox, newInboxItems);
+
+  // 1b. Daily M3 Scouting, Delegation, Weekly Training (Mon), U21 League (Mon) & Annual Youth Intake (Mar 15)
+  applyDelegatedScouting(nextWorld, userClubId, nextDate);
+  advanceScoutingAssignments(nextWorld, nextDate, userClubId);
+
+  if (isUtcMonday(nextDate)) {
+    applyDelegatedTraining(nextWorld, userClubId, nextDate);
+    processWeeklyTraining(nextWorld, nextDate, userClubId);
+    simulateU21FixturesForDate(nextWorld, nextDate, rng.fork(606));
+  }
+
+  if (nextDate.endsWith('-03-15')) {
+    const intake = generateAnnualYouthIntake(nextWorld, userClubId, nextDate, rng.fork(707));
+    if (intake.length > 0) {
+      mergeInboxMessages(
+        nextWorld,
+        [
+          {
+            id: `inbox-youth-intake-${nextWorld.seasonYear}`,
+            date: nextDate,
+            category: 'TRAINING',
+            subject: 'Annual Youth Intake Has Arrived!',
+            body: `${intake.length} academy prospects are ready for evaluation in your Youth Academy. Sign promising players to U21 contracts, promote them straight to the first team, or release them.`,
+            sender: 'Head of Youth Development',
+            read: false,
+            mandatoryAction: false,
+            relatedClubId: userClubId,
+          },
+        ],
+        newInboxItems,
+      );
+    }
+  }
 
   // 2. Settle due pending transfers for nextDate
   const settledPending = settlePendingTransfersForDate(nextWorld, nextDate);
@@ -715,10 +806,40 @@ export function advanceOneDay(
     const previewId = `inbox-preview-${uFix.id}`;
     const home = clubMap.get(uFix.homeClubId);
     const away = clubMap.get(uFix.awayClubId);
+    const userClubRec = clubMap.get(userClubId);
     const userSquad = squadByClub.get(userClubId) ?? [];
     const unavailable = userSquad.filter(
       (p) => p.injuryDaysRemaining > 0 || p.suspendedMatches > 0,
     ).length;
+    if (userClubRec) {
+      const plan = getOrDefaultClubTrainingPlan(nextWorld, userClubId);
+      const userTac = nextWorld.tactics[userClubId];
+      const starterIds = new Set((userTac?.slots ?? []).map((s) => s.playerId));
+      const critStarters = userSquad.filter((p) => {
+        if (p.injuryDaysRemaining > 0 || !starterIds.has(p.id)) return false;
+        return assessPlayerInjuryRisk(userClubRec, p, plan.intensity).riskLevel === 'CRITICAL';
+      });
+      if (critStarters.length > 0) {
+        mergeInboxMessages(
+          nextWorld,
+          [
+            {
+              id: `inbox-med-crit-${uFix.id}`,
+              date: nextDate,
+              category: 'INJURY',
+              subject: `Medical Alert: ${critStarters.length} Starter(s) at Critical Injury Risk`,
+              body: `Physio warning ahead of kickoff: ${critStarters.map((p) => p.shortName).join(', ')} show CRITICAL injury risk. Consider resting them in Medical Centre or rotating your lineup.`,
+              sender: 'Chief Physio',
+              read: false,
+              mandatoryAction: false,
+              relatedClubId: userClubId,
+              relatedFixtureId: uFix.id,
+            },
+          ],
+          newInboxItems,
+        );
+      }
+    }
     mergeInboxMessages(
       nextWorld,
       [

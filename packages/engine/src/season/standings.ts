@@ -17,6 +17,9 @@ import type {
   WorldSnapshot,
 } from '../types/domain.js';
 import type { Tactic } from '../types/tactics.js';
+import { generateU21FixturesForLeague } from '../academy/academy.js';
+import { generateStaffMarketPool } from '../staff/staff-manager.js';
+import { FREE_AGENT_STAFF_CLUB_ID, type U21Fixture } from '../types/m3.js';
 import { createInitialBoardExpectations } from '../world/generator.js';
 import { TOP_FIVE_PYRAMIDS } from '../world/pyramids.js';
 import { scheduleLeagueFixtures } from '../world/scheduler.js';
@@ -216,16 +219,18 @@ export function resolveEligibleMatchTactic(
   squad: Player[],
   tactics: Record<string, Tactic>,
 ): Tactic {
+  const firstTeam = squad.filter((p) => p.squadTier !== 'U21');
+  const pool = firstTeam.length >= 11 ? firstTeam : squad;
   const existing = tactics[club.id];
   if (existing && existing.slots.length === 11) {
-    const byId = new Map(squad.map((p) => [p.id, p]));
+    const byId = new Map(pool.map((p) => [p.id, p]));
     const allEligible = existing.slots.every((s) => {
       const p = byId.get(s.playerId);
       return p && p.injuryDaysRemaining <= 0 && p.suspendedMatches <= 0;
     });
     if (allEligible) return existing;
   }
-  return createDefaultTactic(club.id, squad);
+  return createDefaultTactic(club.id, pool);
 }
 
 function resolvePenaltyShootoutWinner(
@@ -766,6 +771,32 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
 
   // Settle expired loans/mandatory buyouts, July 1 Bosman/pending arrivals, and expiring contracts
   settleSeasonRolloverTransfersAndLoans(nextWorld, nextSeasonYear, rng.fork(9100));
+
+  // Refresh U21 league fixtures for next season and lightly top up the staff market pool
+  const nextU21Fixtures: U21Fixture[] = [];
+  let u21SaltOffset = 0;
+  for (const league of nextWorld.leagues) {
+    const leagueClubIds = nextWorld.clubs
+      .filter((c) => c.leagueId === league.id && !c.isOuterWorld)
+      .map((c) => c.id);
+    if (leagueClubIds.length >= 2) {
+      nextU21Fixtures.push(
+        ...generateU21FixturesForLeague(
+          league.id,
+          leagueClubIds,
+          nextSeasonYear,
+          rng.fork(9400 + u21SaltOffset++),
+        ),
+      );
+    }
+  }
+  nextWorld.u21Fixtures = nextU21Fixtures;
+
+  const currentStaffMarket = nextWorld.staff.filter((s) => s.clubId === FREE_AGENT_STAFF_CLUB_ID);
+  if (currentStaffMarket.length < 45) {
+    const topUp = generateStaffMarketPool(nextSeasonYear, rng.fork(9450), 60 - currentStaffMarket.length);
+    nextWorld.staff.push(...topUp);
+  }
 
   // Recompute next-season wageBudgetWeeklyUsd from the post-settlement roster so returning loanees
   // and July 1 Bosman arrivals are covered while released Free Agents do not artificially inflate budgets

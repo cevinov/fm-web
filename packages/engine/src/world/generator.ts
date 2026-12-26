@@ -35,6 +35,8 @@ import {
   generateStaffMarketPool,
   getDefaultCoachingAssignments,
 } from '../staff/staff-manager.js';
+import { generateU21FixturesForLeague } from '../academy/academy.js';
+import type { U21Fixture } from '../types/m3.js';
 import { OUTER_WORLD_CLUBS, TOP_FIVE_PYRAMIDS } from './pyramids.js';
 import { scheduleLeagueFixtures } from './scheduler.js';
 
@@ -1204,11 +1206,42 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
 
   const staffCoachingAssignments: StaffCoachingAssignment[] = [];
   const clubDelegation: ClubDelegationSettings[] = [];
+  const u21Fixtures: U21Fixture[] = [];
   for (const club of clubs) {
     if (club.isOuterWorld) continue;
     const clubStaff = staff.filter((s) => s.clubId === club.id);
     staffCoachingAssignments.push(...getDefaultCoachingAssignments(club.id, clubStaff));
     clubDelegation.push(createDefaultClubDelegation(club.id));
+
+    // Tag up to 4 youngest/youth-prospect players per playable club as U21 reserve squad
+    // without changing squad counts, shirt uniqueness, or M1/M2 PRNG streams.
+    const clubPlayers = players.filter((p) => p.clubId === club.id);
+    const youthCandidates = clubPlayers
+      .filter((p) => p.age <= 21)
+      .sort((a, b) => {
+        const aIsY = a.agreedPlayingTime === 'YOUTH_PROSPECT' ? 0 : 1;
+        const bIsY = b.agreedPlayingTime === 'YOUTH_PROSPECT' ? 0 : 1;
+        if (aIsY !== bIsY) return aIsY - bIsY;
+        return a.age - b.age || a.hidden.ca - b.hidden.ca;
+      });
+    for (let i = 0; i < Math.min(4, youthCandidates.length); i++) {
+      youthCandidates[i].squadTier = 'U21';
+    }
+  }
+
+  let u21GenSalt = 0;
+  for (const league of leagues) {
+    const leagueClubIds = clubs.filter((c) => c.leagueId === league.id && !c.isOuterWorld).map((c) => c.id);
+    if (leagueClubIds.length >= 2) {
+      u21Fixtures.push(
+        ...generateU21FixturesForLeague(
+          league.id,
+          leagueClubIds,
+          seasonStartYear,
+          rootRng.fork(930_001 + u21GenSalt++),
+        ),
+      );
+    }
   }
 
   const boardExpectations = createInitialBoardExpectations(leagues, clubs, seasonStartYear);
@@ -1245,7 +1278,7 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
     trainingPlans: [],
     playerTrainingFocus: [],
     developmentLog: [],
-    u21Fixtures: [],
+    u21Fixtures,
     youthIntakes: [],
     staffCoachingAssignments,
     clubDelegation,

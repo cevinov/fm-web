@@ -321,6 +321,15 @@ export {
 } from './medical/medical.js';
 
 export {
+  generateU21FixturesForLeague,
+  simulateU21FixturesForDate,
+  generateAnnualYouthIntake,
+  decideYouthIntakeCandidate,
+  setPlayerSquadTier,
+} from './academy/academy.js';
+export type { YouthIntakeDecision } from './academy/academy.js';
+
+export {
   tickAiTransferMarket,
   generateOffersForListedPlayer,
   checkShortlistAndExpiryAlerts,
