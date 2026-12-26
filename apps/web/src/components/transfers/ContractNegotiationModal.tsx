@@ -89,6 +89,7 @@ export function ContractNegotiationModal() {
   const [releaseClauseStr, setReleaseClauseStr] = useState('');
 
   const startedKeyRef = useRef<string | null>(null);
+  const hubHydrateKeyRef = useRef<string | null>(null);
 
   const hubNegotiation = useMemo(() => {
     if (!contractModalTarget?.negotiationId || !transfersHub) return null;
@@ -117,15 +118,23 @@ export function ContractNegotiationModal() {
     setReleaseClauseStr(d.releaseClauseUsd ? String(Math.round(d.releaseClauseUsd)) : '');
   };
 
-  // Start or hydrate contract negotiation on open
+  // Start or hydrate contract negotiation once per opened target
   useEffect(() => {
     if (!contractModalTarget || !activeSaveId) {
       startedKeyRef.current = null;
+      hubHydrateKeyRef.current = null;
       return;
     }
 
-    const existing = contractModalTarget.negotiation ?? hubNegotiation;
+    if (transfersHub) {
+      hubHydrateKeyRef.current = null;
+    }
+
+    const existing = hubNegotiation ?? contractModalTarget.negotiation;
     if (existing) {
+      const existingKey = `existing:${activeSaveId}:${existing.id}`;
+      if (startedKeyRef.current === existingKey) return;
+      startedKeyRef.current = existingKey;
       setNegotiation(existing);
       setIsSigned(existing.status === 'ACCEPTED' || existing.status === 'COMPLETED');
       setInitError(null);
@@ -135,7 +144,9 @@ export function ContractNegotiationModal() {
     }
 
     if (contractModalTarget.negotiationId && !transfersHub) {
-      if (!transfersHubLoading) {
+      const hydrateKey = `${activeSaveId}:${contractModalTarget.negotiationId}`;
+      if (!transfersHubLoading && hubHydrateKeyRef.current !== hydrateKey) {
+        hubHydrateKeyRef.current = hydrateKey;
         void loadTransfersHub({ silent: true });
       }
       return;

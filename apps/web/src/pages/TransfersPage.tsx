@@ -331,14 +331,16 @@ export function TransfersPage() {
   }, [transferHistory, historyScope, userClubId]);
 
   const expiringSquadCount = useMemo(() => {
-    if (!currentDate) return transfersHub?.expiringSquadPlayers.length ?? 0;
+    if (!currentDate || squadPlayers.length === 0 || (userClubId && squadClub?.id !== userClubId)) {
+      return transfersHub?.expiringSquadPlayers.length ?? 0;
+    }
     return squadPlayers.filter((p) => {
       if (p.loanInfo && userClubId && p.loanInfo.parentClubId !== userClubId) return false;
       if (!p.contractExpiry) return false;
       const days = diffIsoDays(currentDate, p.contractExpiry);
       return Number.isFinite(days) && days >= 0 && days <= 183;
     }).length;
-  }, [squadPlayers, currentDate, userClubId, transfersHub?.expiringSquadPlayers.length]);
+  }, [squadPlayers, squadClub?.id, currentDate, userClubId, transfersHub?.expiringSquadPlayers.length]);
 
   const subTabs: ReadonlyArray<{
     id: TransfersTabId;

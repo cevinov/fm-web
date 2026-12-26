@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgreedPlayingTime,
   Player,
@@ -122,13 +122,36 @@ export function TransferNegotiationModal() {
       ? transferModalTarget.offer
       : null);
 
-  // Hydrate transfersHub if opened with an offerId before hub data was fetched
+  const hubHydrateKeyRef = useRef<string | null>(null);
+  const lastSyncedOfferKeyRef = useRef<string | null>(null);
+  const lastNewBidKeyRef = useRef<string | null>(null);
+
+  // Hydrate transfersHub at most once per target if opened with an offerId before hub data was fetched
   useEffect(() => {
-    if (!activeSaveId || !targetOfferId || activeOffer || transfersHub || transfersHubLoading) {
+    if (!activeSaveId || !transferModalTarget) {
+      hubHydrateKeyRef.current = null;
       return;
     }
+    if (transfersHub) {
+      hubHydrateKeyRef.current = null;
+      return;
+    }
+    if (!targetOfferId || activeOffer || transfersHubLoading) {
+      return;
+    }
+    const hydrateKey = `${activeSaveId}:${targetOfferId}`;
+    if (hubHydrateKeyRef.current === hydrateKey) return;
+    hubHydrateKeyRef.current = hydrateKey;
     void loadTransfersHub({ silent: true });
-  }, [activeSaveId, targetOfferId, activeOffer, transfersHub, transfersHubLoading, loadTransfersHub]);
+  }, [
+    activeSaveId,
+    transferModalTarget,
+    targetOfferId,
+    activeOffer,
+    transfersHub,
+    transfersHubLoading,
+    loadTransfersHub,
+  ]);
 
   // Fetch player details if not provided directly
   useEffect(() => {
@@ -136,6 +159,8 @@ export function TransferNegotiationModal() {
     setLocalOffer(null);
     setImmediateLoanCompleted(false);
     setLocalError(null);
+    lastSyncedOfferKeyRef.current = null;
+    lastNewBidKeyRef.current = null;
     if (!activeSaveId || !targetPlayerId || transferModalTarget?.player) return;
     let cancelled = false;
     void apiClient
@@ -151,50 +176,58 @@ export function TransferNegotiationModal() {
     };
   }, [activeSaveId, targetPlayerId, transferModalTarget]);
 
-  // Sync form fields from activeOffer or initial player valuation
+  // Sync form fields from activeOffer only when offer identity/round/status changes
   useEffect(() => {
-    if (activeOffer) {
-      setOfferType(activeOffer.offerType);
-      setUpfrontFeeStr(String(Math.round(activeOffer.upfrontFeeUsd)));
-      if (activeOffer.installments && activeOffer.installments.amountUsd > 0) {
-        setInstallmentMonths(String(activeOffer.installments.months) as '12' | '24' | '36');
-        setInstallmentAmountStr(String(Math.round(activeOffer.installments.amountUsd)));
-      } else {
-        setInstallmentMonths('NONE');
-        setInstallmentAmountStr('0');
-      }
-      setBonusAppsCountStr(String(activeOffer.bonuses?.afterAppearances?.count ?? 20));
-      setBonusAppsAmountStr(String(Math.round(activeOffer.bonuses?.afterAppearances?.amountUsd ?? 0)));
-      setBonusGoalsCountStr(String(activeOffer.bonuses?.afterGoals?.count ?? 15));
-      setBonusGoalsAmountStr(String(Math.round(activeOffer.bonuses?.afterGoals?.amountUsd ?? 0)));
-      setSellOnPctStr(String(activeOffer.sellOnPct ?? 0));
-      setLoanWageSplitStr(String(activeOffer.loanWageSplitPct ?? 100));
-      setMonthlyLoanFeeStr(String(Math.round(activeOffer.monthlyLoanFeeUsd ?? 0)));
-      setOptionalBuyFeeStr(
-        activeOffer.optionalBuyFeeUsd ? String(Math.round(activeOffer.optionalBuyFeeUsd)) : '',
-      );
-      setMandatoryBuyFeeStr(
-        activeOffer.mandatoryBuyFeeUsd ? String(Math.round(activeOffer.mandatoryBuyFeeUsd)) : '',
-      );
-      return;
-    }
+    if (!activeOffer) return;
+    const offerKey = `${activeOffer.id}:${activeOffer.round}:${activeOffer.status}`;
+    if (lastSyncedOfferKeyRef.current === offerKey) return;
+    lastSyncedOfferKeyRef.current = offerKey;
 
-    if (resolvedPlayer) {
-      setOfferType(transferModalTarget?.initialOfferType ?? 'PERMANENT');
-      setUpfrontFeeStr(String(Math.round(resolvedPlayer.marketValueUsd)));
+    setOfferType(activeOffer.offerType);
+    setUpfrontFeeStr(String(Math.round(activeOffer.upfrontFeeUsd)));
+    if (activeOffer.installments && activeOffer.installments.amountUsd > 0) {
+      setInstallmentMonths(String(activeOffer.installments.months) as '12' | '24' | '36');
+      setInstallmentAmountStr(String(Math.round(activeOffer.installments.amountUsd)));
+    } else {
       setInstallmentMonths('NONE');
       setInstallmentAmountStr('0');
-      setBonusAppsCountStr('20');
-      setBonusAppsAmountStr('0');
-      setBonusGoalsCountStr('15');
-      setBonusGoalsAmountStr('0');
-      setSellOnPctStr('0');
-      setLoanWageSplitStr('100');
-      setMonthlyLoanFeeStr('100000');
-      setOptionalBuyFeeStr('');
-      setMandatoryBuyFeeStr('');
-      setProposedPlayingTime('REGULAR_STARTER');
     }
+    setBonusAppsCountStr(String(activeOffer.bonuses?.afterAppearances?.count ?? 20));
+    setBonusAppsAmountStr(String(Math.round(activeOffer.bonuses?.afterAppearances?.amountUsd ?? 0)));
+    setBonusGoalsCountStr(String(activeOffer.bonuses?.afterGoals?.count ?? 15));
+    setBonusGoalsAmountStr(String(Math.round(activeOffer.bonuses?.afterGoals?.amountUsd ?? 0)));
+    setSellOnPctStr(String(activeOffer.sellOnPct ?? 0));
+    setLoanWageSplitStr(String(activeOffer.loanWageSplitPct ?? 100));
+    setMonthlyLoanFeeStr(String(Math.round(activeOffer.monthlyLoanFeeUsd ?? 0)));
+    setOptionalBuyFeeStr(
+      activeOffer.optionalBuyFeeUsd ? String(Math.round(activeOffer.optionalBuyFeeUsd)) : '',
+    );
+    setMandatoryBuyFeeStr(
+      activeOffer.mandatoryBuyFeeUsd ? String(Math.round(activeOffer.mandatoryBuyFeeUsd)) : '',
+    );
+  }, [activeOffer]);
+
+  // Initialize new-bid form defaults once per target player when no activeOffer exists
+  useEffect(() => {
+    if (activeOffer || !resolvedPlayer) return;
+    const newBidKey = `${resolvedPlayer.id}:${transferModalTarget?.initialOfferType ?? 'PERMANENT'}`;
+    if (lastNewBidKeyRef.current === newBidKey) return;
+    lastNewBidKeyRef.current = newBidKey;
+
+    setOfferType(transferModalTarget?.initialOfferType ?? 'PERMANENT');
+    setUpfrontFeeStr(String(Math.round(resolvedPlayer.marketValueUsd)));
+    setInstallmentMonths('NONE');
+    setInstallmentAmountStr('0');
+    setBonusAppsCountStr('20');
+    setBonusAppsAmountStr('0');
+    setBonusGoalsCountStr('15');
+    setBonusGoalsAmountStr('0');
+    setSellOnPctStr('0');
+    setLoanWageSplitStr('100');
+    setMonthlyLoanFeeStr('100000');
+    setOptionalBuyFeeStr('');
+    setMandatoryBuyFeeStr('');
+    setProposedPlayingTime('REGULAR_STARTER');
   }, [activeOffer, resolvedPlayer, transferModalTarget?.initialOfferType]);
 
   if (!transferModalTarget) return null;

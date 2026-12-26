@@ -1062,3 +1062,296 @@ describe('ContractNegotiationModal live agent room', () => {
     });
   });
 });
+
+describe('Fix Round 1 regression guards', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    useGameStore.getState().resetForTests();
+  });
+
+  it('1. preserves ContractNegotiationModal signed state and form edits when transfersHub updates', async () => {
+    const world = generateStarterWorld(31, 2025);
+    const userClub = world.clubs[0];
+    const rivalClub = world.clubs[1];
+    const targetPlayer: Player = {
+      ...world.players.find((p) => p.clubId === rivalClub.id)!,
+      name: 'Nicolo Barella',
+      shortName: 'N. Barella',
+      wageWeeklyUsd: 150_000,
+    };
+
+    const initialNeg: ContractNegotiation = {
+      id: 'neg-preserve-1',
+      playerId: targetPlayer.id,
+      clubId: userClub.id,
+      linkedOfferId: null,
+      negotiationType: 'TRANSFER',
+      status: 'OPEN',
+      round: 1,
+      patience: 85,
+      currentDemand: {
+        wageWeeklyUsd: 175_000,
+        contractYears: 4,
+        agreedPlayingTime: 'IMPORTANT_PLAYER',
+        appearanceBonusUsd: 0,
+        goalBonusUsd: 0,
+        cleanSheetBonusUsd: 0,
+        releaseClauseUsd: null,
+        signingBonusUsd: 1_000_000,
+      },
+      lastOffer: null,
+      negotiationLog: [
+        { round: 1, actor: 'AI', action: 'OPEN', summary: 'Opened at $175K/wk.' },
+      ],
+      createdDate: '2026-01-31',
+    };
+
+    const signedNeg: ContractNegotiation = {
+      ...initialNeg,
+      status: 'ACCEPTED',
+      round: 2,
+      lastOffer: { ...initialNeg.currentDemand, wageWeeklyUsd: 190_000 },
+      negotiationLog: [
+        ...initialNeg.negotiationLog,
+        { round: 2, actor: 'AI', action: 'ACCEPT', summary: 'Signed!' },
+      ],
+    };
+
+    const dashboard = buildDashboard(userClub);
+    const hub = buildHub(userClub, rivalClub, targetPlayer, targetPlayer, targetPlayer, {
+      contractNegotiations: [],
+    });
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard,
+      transfersHub: hub,
+      contractModalTarget: {
+        playerId: targetPlayer.id,
+        player: targetPlayer,
+        negotiationType: 'TRANSFER',
+        linkedLoanId: 'loan-in-1',
+        negotiationId: initialNeg.id,
+        negotiation: initialNeg,
+      },
+    });
+
+    vi.spyOn(apiClient, 'submitContractOffer').mockResolvedValue({
+      negotiation: signedNeg,
+      signed: true,
+      completedTransfer: null,
+      pendingTransfer: null,
+      player: { ...targetPlayer, clubId: userClub.id, wageWeeklyUsd: 190_000 },
+    });
+    vi.spyOn(apiClient, 'getDashboard').mockResolvedValue(dashboard);
+    vi.spyOn(apiClient, 'getInbox').mockResolvedValue({
+      messages: [],
+      unreadCount: 0,
+      unreadMandatoryCount: 0,
+    });
+    vi.spyOn(apiClient, 'getTransfersHub').mockResolvedValue({
+      ...hub,
+      contractNegotiations: [],
+    });
+
+    render(<ContractNegotiationModal />);
+
+    // User edits weekly wage before hub refresh
+    const wageInput = screen.getByLabelText(/weekly wage/i) as HTMLInputElement;
+    fireEvent.change(wageInput, { target: { value: '190000' } });
+    expect(wageInput.value).toBe('190000');
+
+    // Simulate background transfersHub refresh (e.g., after Exercise Buy Option)
+    useGameStore.setState({
+      transfersHub: { ...hub, activeTransferAlertsCount: 3 },
+    });
+    expect((screen.getByLabelText(/weekly wage/i) as HTMLInputElement).value).toBe('190000');
+
+    // Submit offer -> signed, then submitContractOffer triggers loadTransfersHub which updates transfersHub
+    fireEvent.click(screen.getByRole('button', { name: /submit contract offer/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/contract signed/i)).toBeTruthy();
+    });
+  });
+
+  it('2. avoids infinite loadTransfersHub retry loops in both modals when getTransfersHub fails', async () => {
+    const world = generateStarterWorld(32, 2025);
+    const userClub = world.clubs[0];
+    const rivalClub = world.clubs[1];
+    const targetPlayer = world.players.find((p) => p.clubId === rivalClub.id)!;
+    const dashboard = buildDashboard(userClub);
+
+    const getHubSpy = vi
+      .spyOn(apiClient, 'getTransfersHub')
+      .mockRejectedValue(new Error('Network unavailable'));
+    vi.spyOn(apiClient, 'getPlayerProfile').mockResolvedValue({
+      player: targetPlayer,
+      club: rivalClub,
+    });
+
+    // Test TransferNegotiationModal with offerId & null transfersHub
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard,
+      transfersHub: null,
+      transferModalTarget: { offerId: 'offer-missing-1', playerId: targetPlayer.id },
+    });
+
+    const { unmount } = render(<TransferNegotiationModal />);
+
+    await waitFor(() => {
+      expect(getHubSpy).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getHubSpy).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Test ContractNegotiationModal with negotiationId & null transfersHub
+    getHubSpy.mockClear();
+    const startSpy = vi.spyOn(apiClient, 'startContractNegotiation');
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard,
+      transfersHub: null,
+      transferModalTarget: null,
+      contractModalTarget: {
+        playerId: targetPlayer.id,
+        player: targetPlayer,
+        negotiationType: 'TRANSFER',
+        negotiationId: 'neg-missing-1',
+      },
+    });
+
+    render(<ContractNegotiationModal />);
+
+    await waitFor(() => {
+      expect(getHubSpy).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getHubSpy).toHaveBeenCalledTimes(1);
+    expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it('3. preserves user-edited counter-offer inputs in TransferNegotiationModal when getPlayerProfile resolves', async () => {
+    const world = generateStarterWorld(33, 2025);
+    const userClub = world.clubs[0];
+    const rivalClub = world.clubs[1];
+    const targetPlayer: Player = {
+      ...world.players.find((p) => p.clubId === userClub.id)!,
+      name: 'Reece James',
+      shortName: 'R. James',
+      marketValueUsd: 40_000_000,
+    };
+
+    const incomingOffer: EnrichedTransferOffer = {
+      id: 'offer-async-profile-1',
+      fromClubId: rivalClub.id,
+      toClubId: userClub.id,
+      playerId: targetPlayer.id,
+      playerName: targetPlayer.name,
+      playerShortName: targetPlayer.shortName,
+      playerPosition: targetPlayer.primaryPosition,
+      playerAge: targetPlayer.age,
+      playerCa: targetPlayer.hidden.ca,
+      fromClubName: rivalClub.name,
+      toClubName: userClub.name,
+      offerType: 'PERMANENT',
+      upfrontFeeUsd: 28_000_000,
+      installments: null,
+      bonuses: {},
+      sellOnPct: 0,
+      loanWageSplitPct: null,
+      monthlyLoanFeeUsd: null,
+      optionalBuyFeeUsd: null,
+      mandatoryBuyFeeUsd: null,
+      loanEndDate: null,
+      status: 'NEGOTIATING',
+      round: 1,
+      patience: 85,
+      lastActor: 'AI',
+      negotiationLog: [
+        { round: 1, actor: 'AI', action: 'OPEN', summary: 'Opening bid $28.0M.' },
+      ],
+      expiresDate: '2026-02-07',
+      createdDate: '2026-01-31',
+    };
+
+    let resolveProfile!: (val: { player: Player; club: Club | null }) => void;
+    const profilePromise = new Promise<{ player: Player; club: Club | null }>((resolve) => {
+      resolveProfile = resolve;
+    });
+    vi.spyOn(apiClient, 'getPlayerProfile').mockReturnValue(profilePromise);
+
+    const dashboard = buildDashboard(userClub);
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard,
+      transfersHub: buildHub(userClub, rivalClub, targetPlayer, targetPlayer, targetPlayer, {
+        incomingOffers: [incomingOffer],
+      }),
+      transferModalTarget: {
+        offerId: incomingOffer.id,
+        offer: incomingOffer,
+        playerId: targetPlayer.id,
+      },
+    });
+
+    render(<TransferNegotiationModal />);
+
+    const upfrontInput = screen.getByLabelText(/upfront fee/i) as HTMLInputElement;
+    expect(upfrontInput.value).toBe('28000000');
+
+    // User edits counter-offer upfront fee BEFORE getPlayerProfile resolves
+    fireEvent.change(upfrontInput, { target: { value: '45000000' } });
+    expect(upfrontInput.value).toBe('45000000');
+
+    // Now resolve getPlayerProfile asynchronously
+    resolveProfile({ player: targetPlayer, club: userClub });
+
+    await waitFor(() => {
+      // Market value readout appears once profile resolves
+      expect(screen.getByText(/value \$40\.0M/i)).toBeTruthy();
+    });
+
+    // User's edited counter-offer must NOT be overwritten back to 28000000
+    expect((screen.getByLabelText(/upfront fee/i) as HTMLInputElement).value).toBe('45000000');
+  });
+
+  it('4. displays Squad Status expiring-contracts badge count on initial load from transfersHub before squadPlayers is loaded', async () => {
+    const world = generateStarterWorld(34, 2025);
+    const userClub = world.clubs[0];
+    const rivalClub = world.clubs[1];
+    const ownSquad = world.players.filter((p) => p.clubId === userClub.id).slice(0, 2);
+    const targetPlayer = world.players.find((p) => p.clubId === rivalClub.id)!;
+
+    const dashboard = buildDashboard(userClub);
+    const hub = buildHub(userClub, rivalClub, targetPlayer, targetPlayer, targetPlayer, {
+      expiringSquadPlayers: ownSquad,
+    });
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard,
+      squadPlayers: [],
+      squadClub: null,
+    });
+
+    vi.spyOn(apiClient, 'getTransfersHub').mockResolvedValue(hub);
+    vi.spyOn(apiClient, 'searchTransferPlayers').mockResolvedValue({
+      players: [],
+      total: 0,
+      page: 1,
+      pageSize: 25,
+      totalPages: 1,
+      currentDate: '2026-01-31',
+    });
+
+    render(<TransfersPage />);
+
+    await waitFor(() => {
+      const squadTab = screen.getByRole('tab', { name: /squad status/i });
+      expect(squadTab.textContent).toContain('2');
+    });
+  });
+});
