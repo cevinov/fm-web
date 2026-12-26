@@ -1,26 +1,35 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  FREE_AGENT_CLUB_ID,
   POSITION_CODES,
   ROLE_DEFINITIONS,
   computeRoleSuitability,
+  diffIsoDays,
+  isBosmanEligible,
   type AttributeRef,
   type Club,
   type Player,
   type PlayerRoleId,
   type PositionCode,
+  type TransferStatus,
 } from '@fm-web/engine';
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  ArrowLeftRight,
   Award,
   Briefcase,
   CheckCircle2,
+  FileSignature,
+  Megaphone,
   ShieldAlert,
   Sparkles,
+  Star,
   TrendingUp,
 } from 'lucide-react';
 import { ClubBadge } from '../components/common/ClubBadge.js';
+import { useGameStore } from '../store/gameStore.js';
 import { formatUsd, formatWeeklyWageUsd, getAttrTierClass } from '../utils/format.js';
 import {
   GK_ATTR_META,
@@ -175,13 +184,100 @@ function AttributeTableCard({
  * fitness/morale/injury readout, USD contract terms, and season performance stats.
  */
 export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePageProps) {
+  const activeSaveId = useGameStore((s) => s.activeSaveId);
+  const dashboard = useGameStore((s) => s.dashboard);
+  const transfersHub = useGameStore((s) => s.transfersHub);
+  const transfersHubLoading = useGameStore((s) => s.transfersHubLoading);
+  const shortlistIds = useGameStore((s) => s.shortlistIds);
+  const transferActionLoading = useGameStore((s) => s.transferActionLoading);
+  const loadTransfersHub = useGameStore((s) => s.loadTransfersHub);
+  const openTransferModal = useGameStore((s) => s.openTransferModal);
+  const openContractModal = useGameStore((s) => s.openContractModal);
+  const toggleShortlist = useGameStore((s) => s.toggleShortlist);
+  const updatePlayerTransferStatus = useGameStore((s) => s.updatePlayerTransferStatus);
+
   const [selectedRole, setSelectedRole] = useState<PlayerRoleId | 'NONE'>(() =>
     getDefaultRoleForPosition(player.primaryPosition),
   );
+  const [localTransferStatus, setLocalTransferStatus] = useState<TransferStatus>(
+    player.transferStatus ?? 'NONE',
+  );
+  const hubHydrateKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSelectedRole(getDefaultRoleForPosition(player.primaryPosition));
   }, [player.id, player.primaryPosition]);
+
+  useEffect(() => {
+    setLocalTransferStatus(player.transferStatus ?? 'NONE');
+  }, [player.id, player.transferStatus]);
+
+  const userClubId = dashboard?.club.id ?? null;
+  const currentDate = dashboard?.currentDate ?? null;
+  const isFreeAgent = player.clubId === FREE_AGENT_CLUB_ID;
+  const isLoanIn = Boolean(
+    player.loanInfo &&
+      userClubId &&
+      player.clubId === userClubId &&
+      player.loanInfo.parentClubId !== userClubId,
+  );
+  const isLoanOut = Boolean(
+    player.loanInfo &&
+      userClubId &&
+      player.loanInfo.parentClubId === userClubId &&
+      player.clubId !== userClubId,
+  );
+  const isOwnPermanentPlayer = Boolean(
+    userClubId && player.clubId === userClubId && !player.loanInfo,
+  );
+  const isOtherClubPlayer = Boolean(
+    userClubId && !isFreeAgent && player.clubId !== userClubId && !isLoanOut,
+  );
+  const canBosmanApproach = Boolean(
+    isOtherClubPlayer && currentDate && isBosmanEligible(player, currentDate),
+  );
+  const canShortlist = Boolean(userClubId && !isOwnPermanentPlayer && !isLoanOut);
+  const isShortlisted = shortlistIds.includes(player.id);
+
+  useEffect(() => {
+    if (transfersHub) {
+      hubHydrateKeyRef.current = null;
+      return;
+    }
+    if (!activeSaveId || !canShortlist || transfersHubLoading) return;
+    const key = `${activeSaveId}:${player.id}`;
+    if (hubHydrateKeyRef.current === key) return;
+    hubHydrateKeyRef.current = key;
+    void loadTransfersHub({ silent: true });
+  }, [activeSaveId, canShortlist, player.id, transfersHub, transfersHubLoading, loadTransfersHub]);
+
+  const daysToExpiry =
+    currentDate && player.contractExpiry && !isFreeAgent
+      ? diffIsoDays(currentDate, player.contractExpiry)
+      : null;
+  const isExpiringSoon =
+    daysToExpiry !== null && Number.isFinite(daysToExpiry) && daysToExpiry >= 0 && daysToExpiry <= 183;
+
+  const handleTransferStatusChange = async (nextStatus: TransferStatus) => {
+    setLocalTransferStatus(nextStatus);
+    if (!activeSaveId) return;
+    const res = await updatePlayerTransferStatus(player.id, { transferStatus: nextStatus });
+    if (!res) {
+      setLocalTransferStatus(player.transferStatus ?? 'NONE');
+    }
+  };
+
+  const handleOfferToClubs = async () => {
+    setLocalTransferStatus('TRANSFER_LISTED');
+    if (!activeSaveId) return;
+    const res = await updatePlayerTransferStatus(player.id, {
+      transferStatus: 'TRANSFER_LISTED',
+      offerToClubs: true,
+    });
+    if (!res) {
+      setLocalTransferStatus(player.transferStatus ?? 'NONE');
+    }
+  };
 
   const roleDef = selectedRole === 'NONE' ? null : ROLE_DEFINITIONS[selectedRole];
   const roleSuitability = useMemo(() => {
@@ -271,6 +367,25 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
                       />
                       <span>{club.name}</span>
                     </span>
+                  ) : isFreeAgent ? (
+                    <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold uppercase text-emerald-300">
+                      Free Agent
+                    </span>
+                  ) : null}
+                  {isLoanIn ? (
+                    <span className="rounded border border-sky-500/45 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
+                      LOAN IN
+                    </span>
+                  ) : null}
+                  {isLoanOut ? (
+                    <span className="rounded border border-violet-500/45 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-300">
+                      LOAN OUT
+                    </span>
+                  ) : null}
+                  {isExpiringSoon ? (
+                    <span className="rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                      Expiring ≤ 6m
+                    </span>
                   ) : null}
                 </div>
 
@@ -328,6 +443,111 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
             )}
           </div>
         </div>
+
+        {/* Direct Transfer, Contract & Shortlist Action Controls */}
+        {userClubId ? (
+          <div
+            data-testid="player-profile-actions"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#1f293d] pt-3"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {isOtherClubPlayer ? (
+                <button
+                  type="button"
+                  onClick={() => openTransferModal(player)}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition-colors"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>Make Transfer / Loan Offer</span>
+                </button>
+              ) : null}
+
+              {isFreeAgent || canBosmanApproach ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openContractModal({
+                      playerId: player.id,
+                      player,
+                      negotiationType: isFreeAgent ? 'FREE_AGENT' : 'BOSMAN',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-600/20 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-600/35 transition-colors"
+                >
+                  <FileSignature className="h-3.5 w-3.5" />
+                  <span>Approach to Sign</span>
+                </button>
+              ) : null}
+
+              {isOwnPermanentPlayer ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openContractModal({
+                        playerId: player.id,
+                        player,
+                        negotiationType: 'RENEWAL',
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition-colors"
+                  >
+                    <FileSignature className="h-3.5 w-3.5" />
+                    <span>Offer New Contract</span>
+                  </button>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      Status
+                    </span>
+                    <select
+                      aria-label="Transfer status"
+                      value={localTransferStatus}
+                      disabled={transferActionLoading}
+                      onChange={(e) =>
+                        void handleTransferStatusChange(e.target.value as TransferStatus)
+                      }
+                      className="rounded-md border border-[#2b3952] bg-[#0b0f17] px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
+                    >
+                      <option value="NONE">Available / Default</option>
+                      <option value="TRANSFER_LISTED">Transfer Listed</option>
+                      <option value="LOAN_LISTED">Loan Listed</option>
+                      <option value="NOT_FOR_SALE">Not For Sale</option>
+                    </select>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={transferActionLoading}
+                    onClick={() => void handleOfferToClubs()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 transition-colors"
+                  >
+                    <Megaphone className="h-3.5 w-3.5" />
+                    <span>Offer to Clubs</span>
+                  </button>
+                </>
+              ) : null}
+            </div>
+
+            {canShortlist ? (
+              <button
+                type="button"
+                aria-pressed={isShortlisted}
+                onClick={() => void toggleShortlist(player.id)}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  isShortlisted
+                    ? 'border-amber-400/55 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                    : 'border-[#2b3952] bg-[#141b29] text-slate-200 hover:bg-[#1b2436] hover:text-white'
+                }`}
+              >
+                <Star
+                  className={`h-3.5 w-3.5 ${isShortlisted ? 'fill-amber-400 text-amber-400' : 'text-slate-400'}`}
+                />
+                <span>{isShortlisted ? 'Shortlisted' : 'Shortlist'}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       {/* Status, Contract, Season Stats & Role Highlighting Controls */}

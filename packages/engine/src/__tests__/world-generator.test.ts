@@ -59,7 +59,7 @@ describe('generateStarterWorld', () => {
     const world = generateStarterWorld(12345, 2025);
     expect(world.seed).toBe(12345);
     expect(world.seasonYear).toBe(2025);
-    expect(world.currentDate).toBe('2025-08-01');
+    expect(world.currentDate).toBe('2025-07-01');
     expect(world.nations).toHaveLength(5);
     expect(world.leagues).toHaveLength(10);
 

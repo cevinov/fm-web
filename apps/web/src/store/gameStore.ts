@@ -1,16 +1,75 @@
 import { create } from 'zustand';
-import type { Club, InboxMessage, League, Nation, Player, Tactic } from '@fm-web/engine';
+import type {
+  AgreedPlayingTime,
+  Club,
+  ContractNegotiation,
+  ContractNegotiationType,
+  InboxMessage,
+  League,
+  Nation,
+  Player,
+  Tactic,
+  TransferOffer,
+  TransferOfferType,
+} from '@fm-web/engine';
 import {
   apiClient,
   ApiError,
   type CompetitionDetailsResponse,
+  type CreateTransferOfferPayload,
+  type CreateTransferOfferResponse,
   type DashboardPayload,
+  type EnrichedTransferOffer,
+  type ExerciseLoanBuyOptionResponse,
+  type FinancesSummaryResponse,
   type PackMeta,
   type PackUploadResponse,
+  type RecallLoanResponse,
+  type RespondTransferOfferPayload,
+  type RespondTransferOfferResponse,
   type SaveSummary,
+  type StartContractNegotiationPayload,
+  type SubmitContractOfferPayload,
+  type SubmitContractOfferResponse,
+  type TakeManagerJobResponse,
+  type TransfersHubResponse,
+  type UpdateBudgetSplitResponse,
+  type UpdatePlayerTransferStatusPayload,
+  type UpdatePlayerTransferStatusResponse,
+  type WithdrawContractNegotiationResponse,
 } from '../api/client.js';
 
-export type NavTab = 'inbox' | 'squad' | 'tactics' | 'competitions' | 'match' | 'data-guide';
+export type NavTab =
+  | 'inbox'
+  | 'squad'
+  | 'tactics'
+  | 'transfers'
+  | 'finances'
+  | 'competitions'
+  | 'match'
+  | 'data-guide';
+
+export interface TransferModalTarget {
+  player?: Player | null;
+  playerId?: string;
+  offerId?: string | null;
+  offer?: EnrichedTransferOffer | TransferOffer | null;
+  initialOfferType?: TransferOfferType;
+}
+
+export interface ContractModalTarget {
+  playerId: string;
+  player?: Player | null;
+  negotiationType: ContractNegotiationType;
+  linkedOfferId?: string | null;
+  linkedLoanId?: string | null;
+  negotiationId?: string | null;
+  negotiation?: ContractNegotiation | null;
+}
+
+function isPlayerObject(value: Player | TransferModalTarget): value is Player {
+  return 'primaryPosition' in value && 'technical' in value;
+}
 
 const ACTIVE_SAVE_KEY = 'fm-web:activeSaveId';
 
@@ -78,6 +137,15 @@ export interface GameStoreState {
   playerProfileLoading: boolean;
   tacticSaving: boolean;
 
+  transfersHub: TransfersHubResponse | null;
+  transfersHubLoading: boolean;
+  financesSummary: FinancesSummaryResponse | null;
+  financesLoading: boolean;
+  shortlistIds: string[];
+  transferModalTarget: TransferModalTarget | null;
+  contractModalTarget: ContractModalTarget | null;
+  transferActionLoading: boolean;
+
   isContinuing: boolean;
   checkpointSaving: boolean;
   statusBanner: { kind: 'info' | 'success' | 'warning' | 'error'; text: string } | null;
@@ -128,6 +196,45 @@ export interface GameStoreState {
   loadSquad: (clubId?: string) => Promise<void>;
   selectPlayer: (playerId: string | null) => Promise<void>;
   saveTactic: (tactic: Tactic) => Promise<Tactic | null>;
+
+  openTransferModal: (target: Player | TransferModalTarget) => void;
+  closeTransferModal: () => void;
+  openContractModal: (input: ContractModalTarget) => void;
+  closeContractModal: () => void;
+
+  loadTransfersHub: (options?: { silent?: boolean }) => Promise<TransfersHubResponse | null>;
+  loadFinances: (options?: { silent?: boolean }) => Promise<FinancesSummaryResponse | null>;
+  createTransferOffer: (
+    payload: CreateTransferOfferPayload,
+  ) => Promise<CreateTransferOfferResponse | null>;
+  respondTransferOffer: (
+    offerId: string,
+    payload: RespondTransferOfferPayload,
+  ) => Promise<RespondTransferOfferResponse | null>;
+  updatePlayerTransferStatus: (
+    playerId: string,
+    payload: UpdatePlayerTransferStatusPayload,
+  ) => Promise<UpdatePlayerTransferStatusResponse | null>;
+  exerciseLoanBuyOption: (
+    loanId: string,
+    proposedPlayingTime?: AgreedPlayingTime,
+  ) => Promise<ExerciseLoanBuyOptionResponse | null>;
+  recallLoan: (loanId: string) => Promise<RecallLoanResponse | null>;
+  addShortlist: (playerId: string) => Promise<boolean>;
+  removeShortlist: (playerId: string) => Promise<boolean>;
+  toggleShortlist: (playerId: string) => Promise<boolean>;
+  startContractNegotiation: (
+    payload: StartContractNegotiationPayload,
+  ) => Promise<ContractNegotiation | null>;
+  submitContractOffer: (
+    negotiationId: string,
+    payload: SubmitContractOfferPayload,
+  ) => Promise<SubmitContractOfferResponse | null>;
+  withdrawContractNegotiation: (
+    negotiationId: string,
+  ) => Promise<WithdrawContractNegotiationResponse | null>;
+  updateBudgetSplit: (transferBudgetUsd: number) => Promise<UpdateBudgetSplitResponse | null>;
+  takeManagerJob: (clubId: string) => Promise<TakeManagerJobResponse | null>;
 
   continueGame: () => Promise<void>;
   completeMatchAndReturnToInbox: () => Promise<void>;
@@ -195,6 +302,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   selectedPlayerClub: null,
   playerProfileLoading: false,
   tacticSaving: false,
+
+  transfersHub: null,
+  transfersHubLoading: false,
+  financesSummary: null,
+  financesLoading: false,
+  shortlistIds: [],
+  transferModalTarget: null,
+  contractModalTarget: null,
+  transferActionLoading: false,
 
   isContinuing: false,
   checkpointSaving: false,
@@ -353,6 +469,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         selectedPlayerClub: null,
         playerProfileLoading: false,
         tacticSaving: false,
+        transfersHub: null,
+        transfersHubLoading: false,
+        financesSummary: null,
+        financesLoading: false,
+        shortlistIds: [],
+        transferModalTarget: null,
+        contractModalTarget: null,
+        transferActionLoading: false,
         statusBanner: null,
       }));
     }
@@ -383,6 +507,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedPlayerId: null,
       selectedPlayerProfile: null,
       selectedPlayerClub: null,
+      transfersHub: null,
+      financesSummary: null,
+      shortlistIds: [],
+      transferModalTarget: null,
+      contractModalTarget: null,
       statusBanner: null,
     });
     await Promise.all([get().refreshDashboard(saveId), get().loadInbox()]);
@@ -418,6 +547,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         selectedPlayerId: isCurrent ? null : s.selectedPlayerId,
         selectedPlayerProfile: isCurrent ? null : s.selectedPlayerProfile,
         selectedPlayerClub: isCurrent ? null : s.selectedPlayerClub,
+        transfersHub: isCurrent ? null : s.transfersHub,
+        financesSummary: isCurrent ? null : s.financesSummary,
+        shortlistIds: isCurrent ? [] : s.shortlistIds,
+        transferModalTarget: isCurrent ? null : s.transferModalTarget,
+        contractModalTarget: isCurrent ? null : s.contractModalTarget,
         showSaveManager: isCurrent ? true : s.showSaveManager,
         statusBanner: { kind: 'info', text: 'Career save deleted.' },
       }));
@@ -683,6 +817,525 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 
+  openTransferModal: (target) => {
+    const normalized: TransferModalTarget = isPlayerObject(target)
+      ? { player: target, playerId: target.id }
+      : {
+          ...target,
+          playerId: target.playerId ?? target.player?.id,
+        };
+    set({ transferModalTarget: normalized });
+  },
+
+  closeTransferModal: () => set({ transferModalTarget: null }),
+
+  openContractModal: (input) => set({ contractModalTarget: input }),
+
+  closeContractModal: () => set({ contractModalTarget: null }),
+
+  loadTransfersHub: async (options) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    if (!options?.silent) {
+      set({ transfersHubLoading: true });
+    }
+    try {
+      const hub = await apiClient.getTransfersHub(saveId);
+      set((s) => ({
+        transfersHub: hub,
+        transfersHubLoading: false,
+        shortlistIds: hub.shortlist.map((entry) => entry.playerId),
+        dashboard: s.dashboard
+          ? {
+              ...s.dashboard,
+              activeTransferAlertsCount: hub.activeTransferAlertsCount,
+              transferWindow: hub.transferWindow,
+              ffpStatus: hub.ffp,
+            }
+          : null,
+      }));
+      return hub;
+    } catch (err) {
+      if (!options?.silent) {
+        const msg = handleSessionError(err, set);
+        set({
+          transfersHubLoading: false,
+          statusBanner: { kind: 'error', text: msg },
+        });
+      } else {
+        set({ transfersHubLoading: false });
+      }
+      return null;
+    }
+  },
+
+  loadFinances: async (options) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    if (!options?.silent) {
+      set({ financesLoading: true });
+    }
+    try {
+      const summary = await apiClient.getFinances(saveId);
+      set((s) => ({
+        financesSummary: summary,
+        financesLoading: false,
+        dashboard: s.dashboard
+          ? {
+              ...s.dashboard,
+              ffpStatus: summary.ffp,
+              managerPerformance: summary.managerPerformance,
+              availableTakeoverClubs: summary.availableTakeoverClubs,
+              club: {
+                ...s.dashboard.club,
+                balanceUsd: summary.balanceUsd,
+                transferBudgetUsd: summary.transferBudgetUsd,
+                wageBudgetWeeklyUsd: summary.wageBudgetWeeklyUsd,
+              },
+            }
+          : null,
+      }));
+      return summary;
+    } catch (err) {
+      if (!options?.silent) {
+        const msg = handleSessionError(err, set);
+        set({
+          financesLoading: false,
+          statusBanner: { kind: 'error', text: msg },
+        });
+      } else {
+        set({ financesLoading: false });
+      }
+      return null;
+    }
+  },
+
+  createTransferOffer: async (payload) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.createTransferOffer(saveId, payload);
+      set({
+        transferActionLoading: false,
+        statusBanner: {
+          kind:
+            res.offer.status === 'CONTRACT_STAGE' ||
+            res.offer.status === 'ACCEPTED' ||
+            res.immediateLoanAccepted
+              ? 'success'
+              : res.offer.status === 'REJECTED' || res.offer.status === 'WALKED_AWAY'
+                ? 'warning'
+                : 'info',
+          text: res.immediateLoanAccepted
+            ? 'Loan offer accepted and activated.'
+            : res.offer.status === 'CONTRACT_STAGE'
+              ? 'Transfer offer accepted! Proceed to contract negotiations with the player.'
+              : res.offer.status === 'COUNTERED'
+                ? 'Selling club responded with a counter-offer.'
+                : res.offer.status === 'REJECTED' || res.offer.status === 'WALKED_AWAY'
+                  ? 'Transfer offer was rejected by the selling club.'
+                  : 'Transfer offer submitted.',
+        },
+      });
+      await Promise.all([
+        get().refreshDashboard(saveId),
+        get().loadInbox(),
+        get().loadTransfersHub({ silent: true }),
+      ]);
+      if (res.completedLoan && get().squadPlayers.length > 0) {
+        await get().loadSquad();
+      }
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  respondTransferOffer: async (offerId, payload) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.respondTransferOffer(saveId, offerId, payload);
+      const statusText =
+        payload.action === 'ACCEPT'
+          ? res.offer.status === 'CONTRACT_STAGE'
+            ? 'Offer accepted — proceed to contract talks.'
+            : 'Transfer offer accepted.'
+          : payload.action === 'REJECT'
+            ? 'Transfer offer rejected.'
+            : payload.action === 'DEFER'
+              ? 'Transfer offer deferred.'
+              : payload.action === 'WITHDRAW'
+                ? 'Transfer offer withdrawn.'
+                : res.offer.status === 'CONTRACT_STAGE' || res.offer.status === 'ACCEPTED'
+                  ? 'Counter-offer accepted!'
+                  : res.offer.status === 'COUNTERED'
+                    ? 'Club responded with a new counter-offer.'
+                    : res.offer.status === 'WALKED_AWAY'
+                      ? 'Negotiations broke down.'
+                      : 'Counter-offer sent.';
+
+      set({
+        transferActionLoading: false,
+        statusBanner: {
+          kind:
+            res.offer.status === 'WALKED_AWAY'
+              ? 'warning'
+              : payload.action === 'ACCEPT' ||
+                  res.offer.status === 'CONTRACT_STAGE' ||
+                  res.offer.status === 'ACCEPTED'
+                ? 'success'
+                : 'info',
+          text: statusText,
+        },
+      });
+
+      await Promise.all([
+        get().refreshDashboard(saveId),
+        get().loadInbox(),
+        get().loadTransfersHub({ silent: true }),
+      ]);
+      if ((res.completedTransfer || res.completedLoan) && get().squadPlayers.length > 0) {
+        await get().loadSquad();
+      }
+      if (res.completedTransfer && get().financesSummary) {
+        await get().loadFinances({ silent: true });
+      }
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  updatePlayerTransferStatus: async (playerId, payload) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.updatePlayerTransferStatus(saveId, playerId, payload);
+      set((s) => ({
+        transferActionLoading: false,
+        squadPlayers: s.squadPlayers.map((p) => (p.id === playerId ? res.player : p)),
+        selectedPlayerProfile:
+          s.selectedPlayerProfile?.id === playerId ? res.player : s.selectedPlayerProfile,
+        statusBanner: {
+          kind: 'success',
+          text: payload.offerToClubs
+            ? res.generatedOffers.length > 0
+              ? `Offered ${res.player.shortName} to clubs — ${res.generatedOffers.length} offer${res.generatedOffers.length === 1 ? '' : 's'} received!`
+              : `Offered ${res.player.shortName} to clubs (no immediate bids received).`
+            : `Updated transfer status for ${res.player.shortName}.`,
+        },
+      }));
+      if (payload.offerToClubs || res.generatedOffers.length > 0) {
+        await Promise.all([
+          get().refreshDashboard(saveId),
+          get().loadInbox(),
+          get().loadTransfersHub({ silent: true }),
+        ]);
+      }
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  exerciseLoanBuyOption: async (loanId, proposedPlayingTime) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.exerciseLoanBuyOption(
+        saveId,
+        loanId,
+        proposedPlayingTime ? { proposedPlayingTime } : undefined,
+      );
+      set({
+        transferActionLoading: false,
+        contractModalTarget: {
+          playerId: res.loan.playerId,
+          negotiationType: 'TRANSFER',
+          linkedLoanId: res.loan.id,
+          negotiationId: res.negotiation.id,
+          negotiation: res.negotiation,
+        },
+        statusBanner: {
+          kind: 'info',
+          text: 'Loan buy option triggered — negotiate personal terms with the player.',
+        },
+      });
+      await Promise.all([
+        get().refreshDashboard(saveId),
+        get().loadTransfersHub({ silent: true }),
+      ]);
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  recallLoan: async (loanId) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.recallLoan(saveId, loanId);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'success', text: 'Player recalled from loan.' },
+      });
+      await Promise.all([
+        get().refreshDashboard(saveId),
+        get().loadTransfersHub({ silent: true }),
+      ]);
+      if (get().squadPlayers.length > 0) {
+        await get().loadSquad();
+      }
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  addShortlist: async (playerId) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return false;
+    try {
+      await apiClient.addShortlist(saveId, playerId);
+      set((s) => ({
+        shortlistIds: s.shortlistIds.includes(playerId)
+          ? s.shortlistIds
+          : [...s.shortlistIds, playerId],
+        statusBanner: { kind: 'info', text: 'Added player to transfer shortlist.' },
+      }));
+      if (get().transfersHub) {
+        await get().loadTransfersHub({ silent: true });
+      }
+      return true;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({ statusBanner: { kind: 'error', text: msg } });
+      return false;
+    }
+  },
+
+  removeShortlist: async (playerId) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return false;
+    try {
+      await apiClient.removeShortlist(saveId, playerId);
+      set((s) => ({
+        shortlistIds: s.shortlistIds.filter((id) => id !== playerId),
+        statusBanner: { kind: 'info', text: 'Removed player from transfer shortlist.' },
+      }));
+      if (get().transfersHub) {
+        await get().loadTransfersHub({ silent: true });
+      }
+      return true;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({ statusBanner: { kind: 'error', text: msg } });
+      return false;
+    }
+  },
+
+  toggleShortlist: async (playerId) => {
+    if (get().shortlistIds.includes(playerId)) {
+      return get().removeShortlist(playerId);
+    }
+    return get().addShortlist(playerId);
+  },
+
+  startContractNegotiation: async (payload) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.startContractNegotiation(saveId, payload);
+      set({ transferActionLoading: false });
+      await Promise.all([
+        get().refreshDashboard(saveId),
+        get().loadTransfersHub({ silent: true }),
+      ]);
+      return res.negotiation;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  submitContractOffer: async (negotiationId, payload) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.submitContractOffer(saveId, negotiationId, payload);
+      set((s) => ({
+        transferActionLoading: false,
+        squadPlayers:
+          res.player && s.squadPlayers.some((p) => p.id === res.player!.id)
+            ? s.squadPlayers.map((p) => (p.id === res.player!.id ? res.player! : p))
+            : s.squadPlayers,
+        selectedPlayerProfile:
+          res.player && s.selectedPlayerProfile?.id === res.player.id
+            ? res.player
+            : s.selectedPlayerProfile,
+        statusBanner: res.signed
+          ? {
+              kind: 'success',
+              text: res.pendingTransfer
+                ? `Contract agreed! Transfer scheduled for ${res.pendingTransfer.effectiveDate}.`
+                : 'Contract signed and finalized!',
+            }
+          : res.negotiation.status === 'WALKED_AWAY'
+            ? { kind: 'warning', text: 'Agent walked away from contract talks.' }
+            : { kind: 'info', text: 'Agent responded with revised contract demands.' },
+      }));
+      await Promise.all([
+        get().refreshDashboard(saveId),
+        get().loadInbox(),
+        get().loadTransfersHub({ silent: true }),
+      ]);
+      if (res.signed && get().squadPlayers.length > 0) {
+        await get().loadSquad();
+      }
+      if (res.signed && get().financesSummary) {
+        await get().loadFinances({ silent: true });
+      }
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  withdrawContractNegotiation: async (negotiationId) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.withdrawContractNegotiation(saveId, negotiationId);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'info', text: 'Withdrew from contract negotiations.' },
+      });
+      await Promise.all([
+        get().refreshDashboard(saveId),
+        get().loadTransfersHub({ silent: true }),
+      ]);
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
+  updateBudgetSplit: async (transferBudgetUsd) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    try {
+      const res = await apiClient.updateBudgetSplit(saveId, transferBudgetUsd);
+      set((s) => ({
+        dashboard: s.dashboard
+          ? {
+              ...s.dashboard,
+              club: res.club,
+            }
+          : null,
+        statusBanner: { kind: 'success', text: 'Updated Transfer / Wage budget split.' },
+      }));
+      await Promise.all([
+        get().loadFinances({ silent: true }),
+        get().transfersHub ? get().loadTransfersHub({ silent: true }) : Promise.resolve(null),
+      ]);
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({ statusBanner: { kind: 'error', text: msg } });
+      return null;
+    }
+  },
+
+  takeManagerJob: async (clubId) => {
+    const saveId = get().activeSaveId;
+    if (!saveId) return null;
+    set({ transferActionLoading: true });
+    try {
+      const res = await apiClient.takeManagerJob(saveId, clubId);
+      set({
+        transferActionLoading: false,
+        activeTab: 'inbox',
+        selectedPlayerId: null,
+        selectedPlayerProfile: null,
+        selectedPlayerClub: null,
+        squadPlayers: [],
+        squadClub: null,
+        squadTactic: null,
+        transfersHub: null,
+        financesSummary: null,
+        shortlistIds: [],
+        transferModalTarget: null,
+        contractModalTarget: null,
+        statusBanner: {
+          kind: 'success',
+          text: `Appointed new manager of ${res.club.name}!`,
+        },
+      });
+      await Promise.all([
+        get().loadSavesAndPacks(),
+        get().refreshDashboard(saveId),
+        get().loadInbox(),
+      ]);
+      return res;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({
+        transferActionLoading: false,
+        statusBanner: { kind: 'error', text: msg },
+      });
+      return null;
+    }
+  },
+
   continueGame: async () => {
     const saveId = get().activeSaveId;
     if (!saveId || get().isContinuing) return;
@@ -711,6 +1364,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (get().activeTab === 'competitions' && get().selectedLeagueId) {
         await get().selectLeague(get().selectedLeagueId!);
       }
+      if (get().activeTab === 'transfers') {
+        await get().loadTransfersHub({ silent: true });
+      } else {
+        set({ transfersHub: null });
+      }
+      if (get().activeTab === 'finances') {
+        await get().loadFinances({ silent: true });
+      } else {
+        set({ financesSummary: null });
+      }
       if (get().activeTab === 'squad' || get().activeTab === 'tactics') {
         await get().loadSquad();
       } else {
@@ -722,7 +1385,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
       }
 
-      if (res.rolledOver) {
+      if (res.stopReason === 'SACKED') {
+        set({
+          isContinuing: false,
+          statusBanner: {
+            kind: 'error',
+            text:
+              res.managerState?.sackReason ??
+              'The Board has relieved you of your duties. Choose a new club to continue your career.',
+          },
+        });
+      } else if (res.rolledOver) {
         set({
           isContinuing: false,
           statusBanner: {
@@ -783,6 +1456,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedPlayerId: null,
       selectedPlayerProfile: null,
       selectedPlayerClub: null,
+      transfersHub: null,
+      financesSummary: null,
     });
     if (!saveId) return;
     await Promise.all([
@@ -836,6 +1511,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             selectedPlayerProfile: null,
           });
         }
+        set({
+          shortlistIds: [],
+          transferModalTarget: null,
+          contractModalTarget: null,
+        });
+        if (get().activeTab === 'transfers') {
+          await get().loadTransfersHub({ silent: true });
+        } else {
+          set({ transfersHub: null });
+        }
+        if (get().activeTab === 'finances') {
+          await get().loadFinances({ silent: true });
+        } else {
+          set({ financesSummary: null });
+        }
       }
       set({
         statusBanner: {
@@ -878,6 +1568,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedPlayerClub: null,
       playerProfileLoading: false,
       tacticSaving: false,
+      transfersHub: null,
+      transfersHubLoading: false,
+      financesSummary: null,
+      financesLoading: false,
+      shortlistIds: [],
+      transferModalTarget: null,
+      contractModalTarget: null,
+      transferActionLoading: false,
       isContinuing: false,
       checkpointSaving: false,
       statusBanner: null,

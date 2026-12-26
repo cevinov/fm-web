@@ -45,7 +45,7 @@ function hashSeedAndKey(seed: number, key: string): number {
 
 /**
  * Pure burst executor advancing up to `maxDays` (default 7) one day at a time
- * until hitting `USER_MATCH`, `MANDATORY_INBOX`, or `SEASON_COMPLETE`.
+ * until hitting `USER_MATCH`, `MANDATORY_INBOX`, `DEADLINE_DAY`, `SACKED`, or `SEASON_COMPLETE`.
  */
 export function executeAdvanceBurst(input: AdvanceBurstInput): AdvanceBurstResult {
   const maxDays = Math.max(1, Math.min(7, input.maxDays ?? 7));
@@ -56,12 +56,15 @@ export function executeAdvanceBurst(input: AdvanceBurstInput): AdvanceBurstResul
   let stopReason: DayTickStopReason = 'NONE';
 
   for (let step = 0; step < maxDays; step++) {
+    const prevDate = currentWorld.currentDate;
     const daySeed = hashSeedAndKey(currentWorld.seed, `${currentWorld.currentDate}:${step}`);
     const dayRng = createRng(daySeed);
     const tick = advanceOneDay(currentWorld, input.userClubId, dayRng);
 
     currentWorld = tick.world;
-    daysAdvanced += 1;
+    if (tick.world.currentDate !== prevDate) {
+      daysAdvanced += 1;
+    }
     resolvedFixtures.push(...tick.resolvedFixtures);
     newInboxItems.push(...tick.newInboxItems);
     stopReason = tick.stopReason;
@@ -69,6 +72,8 @@ export function executeAdvanceBurst(input: AdvanceBurstInput): AdvanceBurstResul
     if (
       stopReason === 'USER_MATCH' ||
       stopReason === 'MANDATORY_INBOX' ||
+      stopReason === 'DEADLINE_DAY' ||
+      stopReason === 'SACKED' ||
       stopReason === 'SEASON_COMPLETE'
     ) {
       break;

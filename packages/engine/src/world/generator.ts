@@ -21,6 +21,11 @@ import {
   type StaffRole,
   type WorldSnapshot,
 } from '../types/domain.js';
+import {
+  FREE_AGENT_CLUB_ID,
+  type BoardExpectation,
+  type ManagerPerformanceState,
+} from '../types/transfers.js';
 import { OUTER_WORLD_CLUBS, TOP_FIVE_PYRAMIDS } from './pyramids.js';
 import { scheduleLeagueFixtures } from './scheduler.js';
 
@@ -800,10 +805,271 @@ function buildClubRecord(
   return { club, squad, staff };
 }
 
+const FREE_AGENT_POSITIONS: readonly PositionCode[] = [
+  'GK',
+  'GK',
+  'DL',
+  'DC',
+  'DC',
+  'DC',
+  'DC',
+  'DR',
+  'DM',
+  'DM',
+  'MC',
+  'MC',
+  'AMC',
+  'ML',
+  'AML',
+  'AML',
+  'AMR',
+  'ST',
+  'ST',
+  'ST',
+];
+
+type FreeAgentArchetype = 'VETERAN' | 'PRIME' | 'PROSPECT';
+
+/**
+ * Deterministically generates a balanced pool of unattached Free Agents
+ * (`clubId: 'free-agent'`, `wageWeeklyUsd: 0`) spanning GK/DEF/MID/FWD and
+ * mixing veterans, mid-tier prime depth, and young prospects.
+ */
+export function generateFreeAgentPool(
+  seasonYear: number,
+  rng: SeededRng,
+  count = 40,
+): Player[] {
+  const safeCount = Math.max(0, Math.floor(count));
+  const pool: Player[] = [];
+
+  for (let i = 0; i < safeCount; i++) {
+    const position = FREE_AGENT_POSITIONS[i % FREE_AGENT_POSITIONS.length];
+    const nationality = rng.pick(FOREIGN_NATIONALITIES);
+    const { name, shortName } = generatePersonName(nationality, rng);
+
+    const archetypeRoll = i % 5;
+    const archetype: FreeAgentArchetype =
+      archetypeRoll === 0 || archetypeRoll === 3
+        ? 'VETERAN'
+        : archetypeRoll === 4
+          ? 'PROSPECT'
+          : 'PRIME';
+
+    let age: number;
+    let ca: number;
+    let pa: number;
+    let playingTime: AgreedPlayingTime;
+
+    if (archetype === 'VETERAN') {
+      age = rng.int(30, 35);
+      ca = Math.max(70, Math.min(148, Math.round(118 + rng.gaussian(0, 12))));
+      pa = Math.max(ca, Math.min(200, ca + rng.int(0, 2)));
+      playingTime = ca >= 122 ? 'REGULAR_STARTER' : 'SQUAD_PLAYER';
+    } else if (archetype === 'PROSPECT') {
+      age = rng.int(18, 22);
+      ca = Math.max(60, Math.min(118, Math.round(90 + rng.gaussian(0, 10))));
+      pa = Math.max(ca, Math.min(200, ca + rng.int(15, 34)));
+      playingTime = 'YOUTH_PROSPECT';
+    } else {
+      age = rng.int(23, 29);
+      ca = Math.max(68, Math.min(140, Math.round(108 + rng.gaussian(0, 12))));
+      pa = Math.max(ca, Math.min(200, ca + rng.int(0, 8)));
+      playingTime = ca >= 118 ? 'SQUAD_PLAYER' : 'IMPACT_SUB';
+    }
+
+    const birthMonth = String(rng.int(1, 12)).padStart(2, '0');
+    const birthDay = String(rng.int(1, 28)).padStart(2, '0');
+    const dateOfBirth = `${seasonYear - age}-${birthMonth}-${birthDay}`;
+
+    const attrs = generateAttributesForPlayer(position, ca, pa, age, rng);
+    const marketValueUsd = estimateMarketValueUsd(ca, pa, age, rng);
+
+    pool.push({
+      id: `player-free-agent-${seasonYear}-${String(i + 1).padStart(2, '0')}`,
+      clubId: FREE_AGENT_CLUB_ID,
+      name,
+      shortName,
+      nationality,
+      age,
+      dateOfBirth,
+      preferredFoot: pickPreferredFoot(position, rng),
+      positions: buildPositionsMap(position, rng),
+      primaryPosition: position,
+      technical: attrs.technical,
+      mental: attrs.mental,
+      physical: attrs.physical,
+      goalkeeping: attrs.goalkeeping,
+      hidden: attrs.hidden,
+      condition: rng.int(82, 95),
+      sharpness: rng.int(55, 74),
+      fatigue: rng.int(0, 6),
+      morale: rng.int(58, 74),
+      form: Number(rng.float(6.3, 7.0).toFixed(2)),
+      knockSeverity: 0,
+      injuryDaysRemaining: 0,
+      injuryType: null,
+      suspendedMatches: 0,
+      shirtNumber: 0,
+      marketValueUsd,
+      wageWeeklyUsd: 0,
+      contractExpiry: `${seasonYear}-06-30`,
+      agreedPlayingTime: playingTime,
+      seasonStats: {
+        appearances: 0,
+        goals: 0,
+        assists: 0,
+        yellowCards: 0,
+        redCards: 0,
+        avgRating: 0,
+        minutes: 0,
+      },
+      recentRatings: [],
+      happiness: rng.int(60, 78),
+      concerns: [],
+      transferStatus: 'NONE',
+      askingPriceUsd: null,
+      sellOnClubId: null,
+      loanInfo: null,
+    });
+  }
+
+  return pool;
+}
+
+/**
+ * Creates season league-finish board expectations for every playable club
+ * based on its reputation rank within its division.
+ */
+export function createInitialBoardExpectations(
+  leagues: League[],
+  clubs: Club[],
+  seasonYear: number,
+): BoardExpectation[] {
+  const expectations: BoardExpectation[] = [];
+  const leagueMap = new Map(leagues.map((l) => [l.id, l]));
+  const clubsByLeague = new Map<string, Club[]>();
+
+  for (const club of clubs) {
+    if (club.isOuterWorld) continue;
+    if (!leagueMap.has(club.leagueId)) continue;
+    const list = clubsByLeague.get(club.leagueId) ?? [];
+    list.push(club);
+    clubsByLeague.set(club.leagueId, list);
+  }
+
+  for (const league of leagues) {
+    const leagueClubs = clubsByLeague.get(league.id) ?? [];
+    const ranked = [...leagueClubs].sort((a, b) => {
+      if (b.reputation !== a.reputation) return b.reputation - a.reputation;
+      return a.id.localeCompare(b.id);
+    });
+    const teamCount = Math.max(ranked.length, league.teamCount);
+    const relegationCutoff = teamCount - league.relegationSpots;
+    const midTableCutoff = Math.max(
+      Math.ceil(teamCount * 0.55),
+      teamCount - league.relegationSpots - league.relegationPlayoffSpots - 2,
+    );
+
+    ranked.forEach((club, index) => {
+      const rank = index + 1;
+      let targetValue: string;
+      let targetMaxPosition: number;
+      let importance: 'REQUIRED' | 'IMPORTANT' | 'PREFERRED';
+
+      if (league.tier === 1) {
+        if (rank <= 2) {
+          targetValue = 'TITLE_CHALLENGE';
+          targetMaxPosition = Math.min(3, teamCount);
+          importance = 'REQUIRED';
+        } else if (rank <= 5) {
+          targetValue = 'TOP_4';
+          targetMaxPosition = Math.min(5, teamCount);
+          importance = 'REQUIRED';
+        } else if (rank <= Math.ceil(teamCount * 0.5)) {
+          targetValue = 'TOP_HALF';
+          targetMaxPosition = Math.ceil(teamCount * 0.5);
+          importance = 'IMPORTANT';
+        } else if (rank <= midTableCutoff) {
+          targetValue = 'MID_TABLE';
+          targetMaxPosition = Math.min(relegationCutoff - 1, Math.ceil(teamCount * 0.75));
+          importance = 'IMPORTANT';
+        } else {
+          targetValue = 'AVOID_RELEGATION';
+          targetMaxPosition = relegationCutoff;
+          importance = 'REQUIRED';
+        }
+      } else {
+        const promoSpots = Math.max(2, league.promotionSpots);
+        const playoffSpots = league.promotionSpots + league.promotionPlayoffSpots;
+        if (rank <= promoSpots) {
+          targetValue = 'PROMOTION';
+          targetMaxPosition = promoSpots;
+          importance = 'REQUIRED';
+        } else if (rank <= playoffSpots) {
+          targetValue = 'PLAYOFFS';
+          targetMaxPosition = playoffSpots;
+          importance = 'IMPORTANT';
+        } else if (rank <= Math.ceil(teamCount * 0.55)) {
+          targetValue = 'TOP_HALF';
+          targetMaxPosition = Math.ceil(teamCount * 0.55);
+          importance = 'IMPORTANT';
+        } else if (rank <= midTableCutoff) {
+          targetValue = 'MID_TABLE';
+          targetMaxPosition = Math.min(relegationCutoff - 1, Math.ceil(teamCount * 0.78));
+          importance = 'IMPORTANT';
+        } else {
+          targetValue = 'AVOID_RELEGATION';
+          targetMaxPosition = relegationCutoff;
+          importance = 'REQUIRED';
+        }
+      }
+
+      expectations.push({
+        id: `exp-${club.id}-${seasonYear}`,
+        clubId: club.id,
+        seasonYear,
+        competitionId: league.id,
+        expectationType: 'LEAGUE_FINISH',
+        targetValue,
+        targetMaxPosition,
+        importance,
+        boardConfidence: club.boardConfidence ?? 70,
+        status: 'ON_TRACK',
+      });
+    });
+  }
+
+  return expectations;
+}
+
+/** Creates the initial active manager performance state for a new career or migrated save. */
+export function createDefaultManagerState(): ManagerPerformanceState {
+  return {
+    performanceScore: 70,
+    grade: 'B',
+    lossStreak: 0,
+    winStreak: 0,
+    ultimatum: null,
+    status: 'ACTIVE',
+    sackReason: null,
+    careerRecord: {
+      played: 0,
+      won: 0,
+      drawn: 0,
+      lost: 0,
+      goalsFor: 0,
+      goalsAgainst: 0,
+    },
+    lastWarningDate: null,
+  };
+}
+
 /**
  * Deterministically generates a complete Top-5 European 2-tier football world
  * (5 nations, 10 leagues, 198 playable clubs, 48 outer-world clubs, squads,
- * baseline staff/facilities, and FIFA-break-aware double round-robin fixtures).
+ * 40 Free Agents, baseline staff/facilities, board expectations, manager state,
+ * and FIFA-break-aware double round-robin fixtures).
  */
 export function generateStarterWorld(seed: number, seasonStartYear = 2025): WorldSnapshot {
   const rootRng = createRng(seed);
@@ -921,10 +1187,16 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
     staff.push(...built.staff);
   }
 
+  const freeAgents = generateFreeAgentPool(seasonStartYear, rootRng.fork(900_001), 40);
+  players.push(...freeAgents);
+
+  const boardExpectations = createInitialBoardExpectations(leagues, clubs, seasonStartYear);
+  const managerState = createDefaultManagerState();
+
   return {
     seed,
     seasonYear: seasonStartYear,
-    currentDate: `${seasonStartYear}-08-01`,
+    currentDate: `${seasonStartYear}-07-01`,
     nations,
     leagues,
     clubs,
@@ -935,5 +1207,16 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
     inbox: [],
     matchReports: {},
     seasonHistory: [],
+    transferOffers: [],
+    contractNegotiations: [],
+    activeLoans: [],
+    pendingTransfers: [],
+    installmentSchedules: [],
+    transferClauses: [],
+    transferHistory: [],
+    shortlist: [],
+    financeLedger: [],
+    managerState,
+    boardExpectations,
   };
 }

@@ -1,37 +1,73 @@
 import fs from 'node:fs';
 import type Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import type {
-  Fixture,
-  InboxMessage,
-  League,
-  MatchReport,
-  Nation,
-  Player,
-  SeasonSummary,
-  StaffProfile,
-  Tactic,
-  WorldSnapshot,
+import {
+  FREE_AGENT_CLUB_ID,
+  createDefaultManagerState,
+  createInitialBoardExpectations,
+  createRng,
+  generateFreeAgentPool,
+  type ActiveLoan,
+  type BoardExpectation,
+  type ContractNegotiation,
+  type FinanceLedgerEntry,
+  type Fixture,
+  type InboxMessage,
+  type InstallmentSchedule,
+  type League,
+  type ManagerPerformanceState,
+  type MatchReport,
+  type Nation,
+  type PendingTransfer,
+  type Player,
+  type SeasonSummary,
+  type ShortlistEntry,
+  type StaffProfile,
+  type Tactic,
+  type TransferClause,
+  type TransferHistoryEntry,
+  type TransferOffer,
+  type WorldSnapshot,
 } from '@fm-web/engine';
 import {
+  mapActiveLoanRow,
+  mapBoardExpectationRow,
   mapClubRow,
+  mapContractNegotiationRow,
+  mapFinanceLedgerRow,
   mapFixtureRow,
   mapInboxRow,
+  mapInstallmentScheduleRow,
   mapLeagueRow,
   mapNationRow,
+  mapPendingTransferRow,
   mapPlayerRow,
+  mapShortlistRow,
   mapStaffRow,
   mapTacticRow,
+  mapTransferClauseRow,
+  mapTransferHistoryRow,
+  mapTransferOfferRow,
   serializePlayerAttributes,
   serializePlayerExtras,
+  type ActiveLoanRowRecord,
+  type BoardExpectationRowRecord,
   type ClubRowRecord,
+  type ContractNegotiationRowRecord,
+  type FinanceLedgerRowRecord,
   type FixtureRowRecord,
   type InboxRowRecord,
+  type InstallmentScheduleRowRecord,
   type LeagueRowRecord,
   type NationRowRecord,
+  type PendingTransferRowRecord,
   type PlayerRowRecord,
+  type ShortlistRowRecord,
   type StaffRowRecord,
   type TacticRowRecord,
+  type TransferClauseRowRecord,
+  type TransferHistoryRowRecord,
+  type TransferOfferRowRecord,
 } from './save-mappers.js';
 import {
   getCheckpointsDir,
@@ -57,19 +93,150 @@ export interface SaveMetaState {
   userClubId: string;
   managerName: string;
   seasonHistory?: SeasonSummary[];
+  managerState?: ManagerPerformanceState;
   updatedAt: number;
 }
+
+const CURRENT_SCHEMA_VERSION = 2;
+
+const MILESTONE_2_TABLES_DDL = `
+CREATE TABLE IF NOT EXISTS contract_negotiations (
+  id TEXT PRIMARY KEY,
+  player_id TEXT NOT NULL,
+  club_id TEXT NOT NULL,
+  linked_offer_id TEXT,
+  negotiation_type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  round INTEGER NOT NULL DEFAULT 1,
+  patience INTEGER NOT NULL DEFAULT 100,
+  current_demand_json TEXT NOT NULL,
+  last_offer_json TEXT,
+  negotiation_log_json TEXT NOT NULL DEFAULT '[]',
+  created_date TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contract_negotiations_player_id ON contract_negotiations(player_id);
+CREATE INDEX IF NOT EXISTS idx_contract_negotiations_club_id ON contract_negotiations(club_id);
+CREATE INDEX IF NOT EXISTS idx_contract_negotiations_status ON contract_negotiations(status);
+
+CREATE TABLE IF NOT EXISTS active_loans (
+  id TEXT PRIMARY KEY,
+  player_id TEXT NOT NULL,
+  parent_club_id TEXT NOT NULL,
+  borrowing_club_id TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  wage_split_pct INTEGER NOT NULL,
+  monthly_fee_usd INTEGER NOT NULL,
+  optional_buy_fee_usd INTEGER,
+  mandatory_buy_fee_usd INTEGER,
+  recallable INTEGER,
+  pre_agreed_contract_json TEXT,
+  status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_active_loans_player_id ON active_loans(player_id);
+CREATE INDEX IF NOT EXISTS idx_active_loans_parent_club_id ON active_loans(parent_club_id);
+CREATE INDEX IF NOT EXISTS idx_active_loans_borrowing_club_id ON active_loans(borrowing_club_id);
+CREATE INDEX IF NOT EXISTS idx_active_loans_status ON active_loans(status);
+
+CREATE TABLE IF NOT EXISTS pending_transfers (
+  id TEXT PRIMARY KEY,
+  player_id TEXT NOT NULL,
+  from_club_id TEXT NOT NULL,
+  to_club_id TEXT NOT NULL,
+  transfer_type TEXT NOT NULL,
+  effective_date TEXT NOT NULL,
+  fee_usd INTEGER NOT NULL,
+  installment_amount_usd INTEGER NOT NULL DEFAULT 0,
+  installment_months INTEGER NOT NULL DEFAULT 0,
+  bonuses_json TEXT NOT NULL DEFAULT '{}',
+  sell_on_pct INTEGER NOT NULL DEFAULT 0,
+  contract_terms_json TEXT,
+  loan_terms_json TEXT,
+  status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pending_transfers_effective_date ON pending_transfers(effective_date);
+CREATE INDEX IF NOT EXISTS idx_pending_transfers_status ON pending_transfers(status);
+CREATE INDEX IF NOT EXISTS idx_pending_transfers_player_id ON pending_transfers(player_id);
+
+CREATE TABLE IF NOT EXISTS installment_schedules (
+  id TEXT PRIMARY KEY,
+  from_club_id TEXT NOT NULL,
+  to_club_id TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  monthly_amount_usd INTEGER NOT NULL,
+  remaining_months INTEGER NOT NULL,
+  next_due_date TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_installment_schedules_from_club_id ON installment_schedules(from_club_id);
+CREATE INDEX IF NOT EXISTS idx_installment_schedules_to_club_id ON installment_schedules(to_club_id);
+CREATE INDEX IF NOT EXISTS idx_installment_schedules_next_due_date ON installment_schedules(next_due_date);
+
+CREATE TABLE IF NOT EXISTS transfer_clauses (
+  id TEXT PRIMARY KEY,
+  from_club_id TEXT NOT NULL,
+  to_club_id TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  clause_type TEXT NOT NULL,
+  threshold INTEGER NOT NULL,
+  current_progress INTEGER NOT NULL DEFAULT 0,
+  payout_usd INTEGER NOT NULL,
+  status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_transfer_clauses_player_id ON transfer_clauses(player_id);
+CREATE INDEX IF NOT EXISTS idx_transfer_clauses_status ON transfer_clauses(status);
+
+CREATE TABLE IF NOT EXISTS transfer_history (
+  id TEXT PRIMARY KEY,
+  season_year INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  player_name TEXT NOT NULL,
+  from_club_id TEXT NOT NULL,
+  from_club_name TEXT NOT NULL,
+  to_club_id TEXT NOT NULL,
+  to_club_name TEXT NOT NULL,
+  transfer_type TEXT NOT NULL,
+  fee_usd INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_transfer_history_season_year ON transfer_history(season_year);
+CREATE INDEX IF NOT EXISTS idx_transfer_history_date ON transfer_history(date);
+CREATE INDEX IF NOT EXISTS idx_transfer_history_player_id ON transfer_history(player_id);
+
+CREATE TABLE IF NOT EXISTS shortlist (
+  club_id TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  added_date TEXT NOT NULL,
+  PRIMARY KEY (club_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shortlist_club_id ON shortlist(club_id);
+
+CREATE TABLE IF NOT EXISTS finance_ledger (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  season_year INTEGER NOT NULL,
+  month TEXT NOT NULL,
+  date TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount_usd INTEGER NOT NULL,
+  description TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_finance_ledger_club_id ON finance_ledger(club_id);
+CREATE INDEX IF NOT EXISTS idx_finance_ledger_season_year ON finance_ledger(season_year);
+CREATE INDEX IF NOT EXISTS idx_finance_ledger_month ON finance_ledger(month);
+`;
 
 const SAVE_DDL = `
 CREATE TABLE IF NOT EXISTS meta_state (
   id INTEGER PRIMARY KEY,
-  schema_version INTEGER NOT NULL DEFAULT 1,
+  schema_version INTEGER NOT NULL DEFAULT 2,
   seed INTEGER NOT NULL,
   season_year INTEGER NOT NULL,
   "current_date" TEXT NOT NULL,
   user_club_id TEXT NOT NULL,
   manager_name TEXT NOT NULL,
   season_history_json TEXT,
+  manager_state_json TEXT,
   updated_at INTEGER NOT NULL
 );
 
@@ -238,6 +405,7 @@ CREATE TABLE IF NOT EXISTS inbox_messages (
   related_fixture_id TEXT,
   related_club_id TEXT,
   related_player_id TEXT,
+  related_offer_id TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_date ON inbox_messages(date);
@@ -255,9 +423,16 @@ CREATE TABLE IF NOT EXISTS transfer_offers (
   bonuses_json TEXT NOT NULL,
   sell_on_pct INTEGER NOT NULL DEFAULT 0,
   loan_wage_split_pct INTEGER,
+  monthly_loan_fee_usd INTEGER,
   optional_buy_fee_usd INTEGER,
   mandatory_buy_fee_usd INTEGER,
+  loan_end_date TEXT,
   status TEXT NOT NULL,
+  round INTEGER NOT NULL DEFAULT 1,
+  patience INTEGER NOT NULL DEFAULT 100,
+  last_actor TEXT NOT NULL DEFAULT 'USER',
+  negotiation_log_json TEXT NOT NULL DEFAULT '[]',
+  asking_price_usd INTEGER,
   expires_date TEXT NOT NULL,
   created_date TEXT NOT NULL,
   updated_at INTEGER NOT NULL
@@ -301,12 +476,14 @@ CREATE TABLE IF NOT EXISTS board_expectations (
   competition_id TEXT NOT NULL,
   expectation_type TEXT NOT NULL,
   target_value TEXT NOT NULL,
+  target_max_position INTEGER,
   importance TEXT NOT NULL,
   board_confidence INTEGER NOT NULL,
   status TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_board_expectations_club_id ON board_expectations(club_id);
+${MILESTONE_2_TABLES_DDL}
 `;
 
 const activeHandles = new Map<string, Set<Database.Database>>();
@@ -360,8 +537,65 @@ export function closeSaveDbHandles(dataDir?: string, saveId?: string): void {
   }
 }
 
+function ensureColumnsExist(
+  sqlite: Database.Database,
+  tableName: string,
+  columns: ReadonlyArray<{ name: string; definition: string }>,
+): void {
+  const existing = new Set(
+    (sqlite.pragma(`table_info(${tableName})`) as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (existing.size === 0) {
+    return;
+  }
+  for (const col of columns) {
+    if (!existing.has(col.name)) {
+      sqlite.exec(`ALTER TABLE ${tableName} ADD COLUMN ${col.name} ${col.definition}`);
+    }
+  }
+}
+
 /**
- * Opens an existing per-save SQLite database with WAL mode, foreign keys, and Drizzle bindings.
+ * Idempotently migrates an existing Milestone 1 save database to the Milestone 2 schema (v2).
+ * Safe to invoke on every `openSaveDb` call.
+ */
+export function ensureMilestone2Schema(sqlite: Database.Database): void {
+  sqlite.exec(MILESTONE_2_TABLES_DDL);
+
+  ensureColumnsExist(sqlite, 'meta_state', [
+    { name: 'manager_state_json', definition: 'TEXT' },
+  ]);
+
+  ensureColumnsExist(sqlite, 'inbox_messages', [
+    { name: 'related_offer_id', definition: 'TEXT' },
+  ]);
+
+  ensureColumnsExist(sqlite, 'transfer_offers', [
+    { name: 'monthly_loan_fee_usd', definition: 'INTEGER' },
+    { name: 'loan_end_date', definition: 'TEXT' },
+    { name: 'round', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'patience', definition: 'INTEGER NOT NULL DEFAULT 100' },
+    { name: 'last_actor', definition: "TEXT NOT NULL DEFAULT 'USER'" },
+    { name: 'negotiation_log_json', definition: "TEXT NOT NULL DEFAULT '[]'" },
+    { name: 'asking_price_usd', definition: 'INTEGER' },
+  ]);
+
+  ensureColumnsExist(sqlite, 'board_expectations', [
+    { name: 'target_max_position', definition: 'INTEGER' },
+  ]);
+
+  const metaRow = sqlite
+    .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
+    .get() as { schema_version: number } | undefined;
+  if (metaRow && metaRow.schema_version < CURRENT_SCHEMA_VERSION) {
+    sqlite
+      .prepare('UPDATE meta_state SET schema_version = ? WHERE id = 1 AND schema_version < ?')
+      .run(CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION);
+  }
+}
+
+/**
+ * Opens an existing per-save SQLite database with WAL mode, foreign keys, auto-migration, and Drizzle bindings.
  */
 export function openSaveDb(dataDir: string, saveId: string): SaveDb {
   const dbPath = getSaveDbPath(dataDir, saveId);
@@ -370,6 +604,7 @@ export function openSaveDb(dataDir: string, saveId: string): SaveDb {
   }
   const sqlite = openConfiguredSqlite(dbPath, { fileMustExist: true });
   trackHandle(dbPath, sqlite);
+  ensureMilestone2Schema(sqlite);
   const db = drizzle(sqlite, { schema: saveSchema });
 
   return {
@@ -384,9 +619,99 @@ export function openSaveDb(dataDir: string, saveId: string): SaveDb {
   };
 }
 
+function insertPlayerRows(
+  sqlite: Database.Database,
+  playerList: Player[],
+  startSortOrder = 0,
+): void {
+  const insertPlayer = sqlite.prepare(`
+    INSERT INTO players (
+      id, club_id, name, short_name, nationality, age, date_of_birth,
+      preferred_foot, primary_position, positions_json, attributes_json,
+      ca, pa, condition, sharpness, fatigue, morale, form,
+      knock_severity, injury_days_remaining, injury_type, suspended_matches,
+      shirt_number, market_value_usd, wage, contract_expiry,
+      agreed_playing_time, season_stats_json, extras_json, sort_order
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (let i = 0; i < playerList.length; i++) {
+    const p = playerList[i];
+    insertPlayer.run(
+      p.id,
+      p.clubId,
+      p.name,
+      p.shortName,
+      p.nationality,
+      p.age,
+      p.dateOfBirth,
+      p.preferredFoot,
+      p.primaryPosition,
+      JSON.stringify(p.positions),
+      serializePlayerAttributes(p),
+      p.hidden.ca,
+      p.hidden.pa,
+      p.condition,
+      p.sharpness,
+      p.fatigue,
+      p.morale,
+      p.form,
+      p.knockSeverity,
+      p.injuryDaysRemaining,
+      p.injuryType,
+      p.suspendedMatches,
+      p.shirtNumber,
+      p.marketValueUsd,
+      p.wageWeeklyUsd,
+      p.contractExpiry,
+      p.agreedPlayingTime,
+      JSON.stringify(p.seasonStats),
+      serializePlayerExtras(p),
+      startSortOrder + i,
+    );
+  }
+}
+
+function insertBoardExpectationRows(
+  sqlite: Database.Database,
+  expectations: BoardExpectation[],
+): void {
+  const insertExp = sqlite.prepare(`
+    INSERT INTO board_expectations (
+      id, club_id, season_year, competition_id, expectation_type,
+      target_value, target_max_position, importance, board_confidence,
+      status, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const exp of expectations) {
+    insertExp.run(
+      exp.id,
+      exp.clubId,
+      exp.seasonYear,
+      exp.competitionId,
+      exp.expectationType,
+      exp.targetValue,
+      exp.targetMaxPosition ?? null,
+      exp.importance,
+      exp.boardConfidence,
+      exp.status,
+      exp.updatedAt ?? 0,
+    );
+  }
+}
+
 function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot): void {
   // Delete in child-to-parent order to satisfy foreign keys
   sqlite.exec(`
+    DELETE FROM finance_ledger;
+    DELETE FROM shortlist;
+    DELETE FROM transfer_history;
+    DELETE FROM transfer_clauses;
+    DELETE FROM installment_schedules;
+    DELETE FROM pending_transfers;
+    DELETE FROM active_loans;
+    DELETE FROM contract_negotiations;
+    DELETE FROM transfer_offers;
+    DELETE FROM board_expectations;
     DELETE FROM match_reports;
     DELETE FROM inbox_messages;
     DELETE FROM fixtures;
@@ -469,51 +794,7 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
     );
   }
 
-  const insertPlayer = sqlite.prepare(`
-    INSERT INTO players (
-      id, club_id, name, short_name, nationality, age, date_of_birth,
-      preferred_foot, primary_position, positions_json, attributes_json,
-      ca, pa, condition, sharpness, fatigue, morale, form,
-      knock_severity, injury_days_remaining, injury_type, suspended_matches,
-      shirt_number, market_value_usd, wage, contract_expiry,
-      agreed_playing_time, season_stats_json, extras_json, sort_order
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (let i = 0; i < snapshot.players.length; i++) {
-    const p = snapshot.players[i];
-    insertPlayer.run(
-      p.id,
-      p.clubId,
-      p.name,
-      p.shortName,
-      p.nationality,
-      p.age,
-      p.dateOfBirth,
-      p.preferredFoot,
-      p.primaryPosition,
-      JSON.stringify(p.positions),
-      serializePlayerAttributes(p),
-      p.hidden.ca,
-      p.hidden.pa,
-      p.condition,
-      p.sharpness,
-      p.fatigue,
-      p.morale,
-      p.form,
-      p.knockSeverity,
-      p.injuryDaysRemaining,
-      p.injuryType,
-      p.suspendedMatches,
-      p.shirtNumber,
-      p.marketValueUsd,
-      p.wageWeeklyUsd,
-      p.contractExpiry,
-      p.agreedPlayingTime,
-      JSON.stringify(p.seasonStats),
-      serializePlayerExtras(p),
-      i,
-    );
-  }
+  insertPlayerRows(sqlite, snapshot.players, 0);
 
   const insertStaff = sqlite.prepare(`
     INSERT INTO staff (
@@ -605,8 +886,9 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
   const insertInbox = sqlite.prepare(`
     INSERT INTO inbox_messages (
       id, date, category, subject, body, sender, read,
-      mandatory_action, related_fixture_id, related_club_id, related_player_id, sort_order
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      mandatory_action, related_fixture_id, related_club_id, related_player_id,
+      related_offer_id, sort_order
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (let i = 0; i < snapshot.inbox.length; i++) {
     const m = snapshot.inbox[i];
@@ -622,9 +904,212 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
       m.relatedFixtureId ?? null,
       m.relatedClubId ?? null,
       m.relatedPlayerId ?? null,
+      m.relatedOfferId ?? null,
       i,
     );
   }
+
+  const insertOffer = sqlite.prepare(`
+    INSERT INTO transfer_offers (
+      id, from_club_id, to_club_id, player_id, offer_type, upfront_fee_usd,
+      installments_json, bonuses_json, sell_on_pct, loan_wage_split_pct,
+      monthly_loan_fee_usd, optional_buy_fee_usd, mandatory_buy_fee_usd,
+      loan_end_date, status, round, patience, last_actor,
+      negotiation_log_json, asking_price_usd, expires_date, created_date, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const offer of snapshot.transferOffers ?? []) {
+    insertOffer.run(
+      offer.id,
+      offer.fromClubId,
+      offer.toClubId,
+      offer.playerId,
+      offer.offerType,
+      offer.upfrontFeeUsd,
+      JSON.stringify(offer.installments),
+      JSON.stringify(offer.bonuses),
+      offer.sellOnPct,
+      offer.loanWageSplitPct,
+      offer.monthlyLoanFeeUsd,
+      offer.optionalBuyFeeUsd,
+      offer.mandatoryBuyFeeUsd,
+      offer.loanEndDate,
+      offer.status,
+      offer.round,
+      offer.patience,
+      offer.lastActor,
+      JSON.stringify(offer.negotiationLog),
+      offer.askingPriceUsd ?? null,
+      offer.expiresDate,
+      offer.createdDate,
+      offer.updatedAt ?? 0,
+    );
+  }
+
+  const insertContractNeg = sqlite.prepare(`
+    INSERT INTO contract_negotiations (
+      id, player_id, club_id, linked_offer_id, negotiation_type, status,
+      round, patience, current_demand_json, last_offer_json,
+      negotiation_log_json, created_date, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const neg of snapshot.contractNegotiations ?? []) {
+    insertContractNeg.run(
+      neg.id,
+      neg.playerId,
+      neg.clubId,
+      neg.linkedOfferId,
+      neg.negotiationType,
+      neg.status,
+      neg.round,
+      neg.patience,
+      JSON.stringify(neg.currentDemand),
+      neg.lastOffer !== null ? JSON.stringify(neg.lastOffer) : null,
+      JSON.stringify(neg.negotiationLog),
+      neg.createdDate,
+      neg.updatedAt ?? 0,
+    );
+  }
+
+  const insertLoan = sqlite.prepare(`
+    INSERT INTO active_loans (
+      id, player_id, parent_club_id, borrowing_club_id, start_date, end_date,
+      wage_split_pct, monthly_fee_usd, optional_buy_fee_usd, mandatory_buy_fee_usd,
+      recallable, pre_agreed_contract_json, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const loan of snapshot.activeLoans ?? []) {
+    insertLoan.run(
+      loan.id,
+      loan.playerId,
+      loan.parentClubId,
+      loan.borrowingClubId,
+      loan.startDate,
+      loan.endDate,
+      loan.wageSplitPct,
+      loan.monthlyFeeUsd,
+      loan.optionalBuyFeeUsd,
+      loan.mandatoryBuyFeeUsd,
+      loan.recallable !== undefined ? (loan.recallable ? 1 : 0) : null,
+      loan.preAgreedContract !== null ? JSON.stringify(loan.preAgreedContract) : null,
+      loan.status,
+    );
+  }
+
+  const insertPending = sqlite.prepare(`
+    INSERT INTO pending_transfers (
+      id, player_id, from_club_id, to_club_id, transfer_type, effective_date,
+      fee_usd, installment_amount_usd, installment_months, bonuses_json,
+      sell_on_pct, contract_terms_json, loan_terms_json, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const pt of snapshot.pendingTransfers ?? []) {
+    insertPending.run(
+      pt.id,
+      pt.playerId,
+      pt.fromClubId,
+      pt.toClubId,
+      pt.transferType,
+      pt.effectiveDate,
+      pt.feeUsd,
+      pt.installmentAmountUsd,
+      pt.installmentMonths,
+      JSON.stringify(pt.bonuses),
+      pt.sellOnPct,
+      pt.contractTerms !== null ? JSON.stringify(pt.contractTerms) : null,
+      pt.loanTerms !== null ? JSON.stringify(pt.loanTerms) : null,
+      pt.status,
+    );
+  }
+
+  const insertInstallment = sqlite.prepare(`
+    INSERT INTO installment_schedules (
+      id, from_club_id, to_club_id, player_id,
+      monthly_amount_usd, remaining_months, next_due_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const inst of snapshot.installmentSchedules ?? []) {
+    insertInstallment.run(
+      inst.id,
+      inst.fromClubId,
+      inst.toClubId,
+      inst.playerId,
+      inst.monthlyAmountUsd,
+      inst.remainingMonths,
+      inst.nextDueDate,
+    );
+  }
+
+  const insertClause = sqlite.prepare(`
+    INSERT INTO transfer_clauses (
+      id, from_club_id, to_club_id, player_id, clause_type,
+      threshold, current_progress, payout_usd, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const clause of snapshot.transferClauses ?? []) {
+    insertClause.run(
+      clause.id,
+      clause.fromClubId,
+      clause.toClubId,
+      clause.playerId,
+      clause.clauseType,
+      clause.threshold,
+      clause.currentProgress,
+      clause.payoutUsd,
+      clause.status,
+    );
+  }
+
+  const insertHistory = sqlite.prepare(`
+    INSERT INTO transfer_history (
+      id, season_year, date, player_id, player_name,
+      from_club_id, from_club_name, to_club_id, to_club_name,
+      transfer_type, fee_usd
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const entry of snapshot.transferHistory ?? []) {
+    insertHistory.run(
+      entry.id,
+      entry.seasonYear,
+      entry.date,
+      entry.playerId,
+      entry.playerName,
+      entry.fromClubId,
+      entry.fromClubName,
+      entry.toClubId,
+      entry.toClubName,
+      entry.transferType,
+      entry.feeUsd,
+    );
+  }
+
+  const insertShortlist = sqlite.prepare(`
+    INSERT INTO shortlist (club_id, player_id, added_date)
+    VALUES (?, ?, ?)
+  `);
+  for (const item of snapshot.shortlist ?? []) {
+    insertShortlist.run(item.clubId, item.playerId, item.addedDate);
+  }
+
+  const insertLedger = sqlite.prepare(`
+    INSERT INTO finance_ledger (
+      id, club_id, season_year, month, date, category, amount_usd, description
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const entry of snapshot.financeLedger ?? []) {
+    insertLedger.run(
+      entry.id,
+      entry.clubId,
+      entry.seasonYear,
+      entry.month,
+      entry.date,
+      entry.category,
+      entry.amountUsd,
+      entry.description,
+    );
+  }
+
+  insertBoardExpectationRows(sqlite, snapshot.boardExpectations ?? []);
 }
 
 /**
@@ -651,16 +1136,18 @@ export function createSaveDb(
         .prepare(
           `INSERT INTO meta_state (
             id, schema_version, seed, season_year, "current_date",
-            user_club_id, manager_name, season_history_json, updated_at
-          ) VALUES (1, 1, ?, ?, ?, ?, ?, ?, ?)`,
+            user_club_id, manager_name, season_history_json, manager_state_json, updated_at
+          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
+          CURRENT_SCHEMA_VERSION,
           snapshot.seed,
           snapshot.seasonYear,
           snapshot.currentDate,
           userClubId,
           managerName,
           snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
+          snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
           now,
         );
       writeWorldEntities(sqlite, snapshot);
@@ -674,14 +1161,15 @@ export function createSaveDb(
 }
 
 /**
- * Reads save metadata (`userClubId`, `managerName`, date, seed, season history) from a save DB.
+ * Reads save metadata (`userClubId`, `managerName`, date, seed, season history, manager state) from a save DB.
  */
 export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState {
   const saveDb = openSaveDb(dataDir, saveId);
   try {
     const row = saveDb.sqlite
       .prepare(
-        `SELECT schema_version, seed, season_year, "current_date", user_club_id, manager_name, season_history_json, updated_at
+        `SELECT schema_version, seed, season_year, "current_date", user_club_id, manager_name,
+                season_history_json, manager_state_json, updated_at
          FROM meta_state WHERE id = 1`,
       )
       .get() as
@@ -693,6 +1181,7 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
           user_club_id: string;
           manager_name: string;
           season_history_json: string | null;
+          manager_state_json: string | null;
           updated_at: number;
         }
       | undefined;
@@ -711,6 +1200,9 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
       ...(row.season_history_json !== null
         ? { seasonHistory: JSON.parse(row.season_history_json) as SeasonSummary[] }
         : {}),
+      ...(row.manager_state_json !== null
+        ? { managerState: JSON.parse(row.manager_state_json) as ManagerPerformanceState }
+        : {}),
       updatedAt: row.updated_at,
     };
   } finally {
@@ -720,6 +1212,8 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
 
 /**
  * Hydrates a complete `WorldSnapshot` from a per-save SQLite database.
+ * Automatically performs one-time Milestone 1 -> Milestone 2 backfills
+ * (Free Agent pool, board expectations, default manager state) when absent.
  */
 export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapshot {
   const saveDb = openSaveDb(dataDir, saveId);
@@ -728,7 +1222,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
     const readTx = sqlite.transaction((): WorldSnapshot => {
       const metaRow = sqlite
         .prepare(
-          `SELECT seed, season_year, "current_date", season_history_json FROM meta_state WHERE id = 1`,
+          `SELECT seed, season_year, "current_date", season_history_json, manager_state_json
+           FROM meta_state WHERE id = 1`,
         )
         .get() as
         | {
@@ -736,6 +1231,7 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
             season_year: number;
             current_date: string;
             season_history_json: string | null;
+            manager_state_json: string | null;
           }
         | undefined;
 
@@ -824,11 +1320,140 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
       const inboxRows = sqlite
         .prepare(
           `SELECT id, date, category, subject, body, sender, read,
-                  mandatory_action, related_fixture_id, related_club_id, related_player_id
+                  mandatory_action, related_fixture_id, related_club_id, related_player_id,
+                  related_offer_id
            FROM inbox_messages ORDER BY sort_order ASC`,
         )
         .all() as InboxRowRecord[];
       const inbox: InboxMessage[] = inboxRows.map(mapInboxRow);
+
+      const transferOfferRows = sqlite
+        .prepare(
+          `SELECT id, from_club_id, to_club_id, player_id, offer_type, upfront_fee_usd,
+                  installments_json, bonuses_json, sell_on_pct, loan_wage_split_pct,
+                  monthly_loan_fee_usd, optional_buy_fee_usd, mandatory_buy_fee_usd,
+                  loan_end_date, status, round, patience, last_actor,
+                  negotiation_log_json, asking_price_usd, expires_date, created_date, updated_at
+           FROM transfer_offers ORDER BY rowid ASC`,
+        )
+        .all() as TransferOfferRowRecord[];
+      const transferOffers: TransferOffer[] = transferOfferRows.map(mapTransferOfferRow);
+
+      const contractNegRows = sqlite
+        .prepare(
+          `SELECT id, player_id, club_id, linked_offer_id, negotiation_type, status,
+                  round, patience, current_demand_json, last_offer_json,
+                  negotiation_log_json, created_date, updated_at
+           FROM contract_negotiations ORDER BY rowid ASC`,
+        )
+        .all() as ContractNegotiationRowRecord[];
+      const contractNegotiations: ContractNegotiation[] =
+        contractNegRows.map(mapContractNegotiationRow);
+
+      const activeLoanRows = sqlite
+        .prepare(
+          `SELECT id, player_id, parent_club_id, borrowing_club_id, start_date, end_date,
+                  wage_split_pct, monthly_fee_usd, optional_buy_fee_usd, mandatory_buy_fee_usd,
+                  recallable, pre_agreed_contract_json, status
+           FROM active_loans ORDER BY rowid ASC`,
+        )
+        .all() as ActiveLoanRowRecord[];
+      const activeLoans: ActiveLoan[] = activeLoanRows.map(mapActiveLoanRow);
+
+      const pendingTransferRows = sqlite
+        .prepare(
+          `SELECT id, player_id, from_club_id, to_club_id, transfer_type, effective_date,
+                  fee_usd, installment_amount_usd, installment_months, bonuses_json,
+                  sell_on_pct, contract_terms_json, loan_terms_json, status
+           FROM pending_transfers ORDER BY rowid ASC`,
+        )
+        .all() as PendingTransferRowRecord[];
+      const pendingTransfers: PendingTransfer[] = pendingTransferRows.map(mapPendingTransferRow);
+
+      const installmentRows = sqlite
+        .prepare(
+          `SELECT id, from_club_id, to_club_id, player_id,
+                  monthly_amount_usd, remaining_months, next_due_date
+           FROM installment_schedules ORDER BY rowid ASC`,
+        )
+        .all() as InstallmentScheduleRowRecord[];
+      const installmentSchedules: InstallmentSchedule[] =
+        installmentRows.map(mapInstallmentScheduleRow);
+
+      const transferClauseRows = sqlite
+        .prepare(
+          `SELECT id, from_club_id, to_club_id, player_id, clause_type,
+                  threshold, current_progress, payout_usd, status
+           FROM transfer_clauses ORDER BY rowid ASC`,
+        )
+        .all() as TransferClauseRowRecord[];
+      const transferClauses: TransferClause[] = transferClauseRows.map(mapTransferClauseRow);
+
+      const transferHistoryRows = sqlite
+        .prepare(
+          `SELECT id, season_year, date, player_id, player_name,
+                  from_club_id, from_club_name, to_club_id, to_club_name,
+                  transfer_type, fee_usd
+           FROM transfer_history ORDER BY rowid ASC`,
+        )
+        .all() as TransferHistoryRowRecord[];
+      const transferHistory: TransferHistoryEntry[] = transferHistoryRows.map(mapTransferHistoryRow);
+
+      const shortlistRows = sqlite
+        .prepare(
+          `SELECT club_id, player_id, added_date
+           FROM shortlist ORDER BY rowid ASC`,
+        )
+        .all() as ShortlistRowRecord[];
+      const shortlist: ShortlistEntry[] = shortlistRows.map(mapShortlistRow);
+
+      const financeLedgerRows = sqlite
+        .prepare(
+          `SELECT id, club_id, season_year, month, date, category, amount_usd, description
+           FROM finance_ledger ORDER BY rowid ASC`,
+        )
+        .all() as FinanceLedgerRowRecord[];
+      const financeLedger: FinanceLedgerEntry[] = financeLedgerRows.map(mapFinanceLedgerRow);
+
+      const boardExpectationRows = sqlite
+        .prepare(
+          `SELECT id, club_id, season_year, competition_id, expectation_type,
+                  target_value, target_max_position, importance, board_confidence,
+                  status, updated_at
+           FROM board_expectations ORDER BY rowid ASC`,
+        )
+        .all() as BoardExpectationRowRecord[];
+      let boardExpectations: BoardExpectation[] = boardExpectationRows.map(mapBoardExpectationRow);
+
+      // One-time legacy Milestone 1 -> Milestone 2 backfills
+      if (clubs.length > 0 && !players.some((p) => p.clubId === FREE_AGENT_CLUB_ID)) {
+        const existingIds = new Set(players.map((p) => p.id));
+        const freeAgents = generateFreeAgentPool(
+          metaRow.season_year,
+          createRng(metaRow.seed).fork(900_001),
+        ).filter((p) => !existingIds.has(p.id));
+        if (freeAgents.length > 0) {
+          insertPlayerRows(sqlite, freeAgents, players.length);
+          players.push(...freeAgents);
+        }
+      }
+
+      if (boardExpectations.length === 0 && leagues.length > 0 && clubs.length > 0) {
+        boardExpectations = createInitialBoardExpectations(leagues, clubs, metaRow.season_year);
+        if (boardExpectations.length > 0) {
+          insertBoardExpectationRows(sqlite, boardExpectations);
+        }
+      }
+
+      let managerState: ManagerPerformanceState;
+      if (metaRow.manager_state_json !== null) {
+        managerState = JSON.parse(metaRow.manager_state_json) as ManagerPerformanceState;
+      } else {
+        managerState = createDefaultManagerState();
+        sqlite
+          .prepare('UPDATE meta_state SET manager_state_json = ? WHERE id = 1')
+          .run(JSON.stringify(managerState));
+      }
 
       return {
         seed: metaRow.seed,
@@ -846,6 +1471,17 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
         ...(metaRow.season_history_json !== null
           ? { seasonHistory: JSON.parse(metaRow.season_history_json) as SeasonSummary[] }
           : {}),
+        transferOffers,
+        contractNegotiations,
+        activeLoans,
+        pendingTransfers,
+        installmentSchedules,
+        transferClauses,
+        transferHistory,
+        shortlist,
+        financeLedger,
+        managerState,
+        boardExpectations,
       };
     });
 
@@ -855,31 +1491,58 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
   }
 }
 
+export interface PersistWorldOptions {
+  userClubId?: string;
+}
+
 /**
  * Atomically persists an updated `WorldSnapshot` to an existing per-save SQLite database.
+ * Optionally updates `meta_state.user_club_id` inside the same transaction (e.g., on manager club takeover).
  */
 export function persistWorldChanges(
   dataDir: string,
   saveId: string,
   snapshot: WorldSnapshot,
+  options?: PersistWorldOptions,
 ): void {
   const saveDb = openSaveDb(dataDir, saveId);
   try {
     const now = Date.now();
     const tx = saveDb.sqlite.transaction(() => {
-      const result = saveDb.sqlite
-        .prepare(
-          `UPDATE meta_state
-           SET seed = ?, season_year = ?, "current_date" = ?, season_history_json = ?, updated_at = ?
-           WHERE id = 1`,
-        )
-        .run(
-          snapshot.seed,
-          snapshot.seasonYear,
-          snapshot.currentDate,
-          snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
-          now,
-        );
+      const result = options?.userClubId
+        ? saveDb.sqlite
+            .prepare(
+              `UPDATE meta_state
+               SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
+                   user_club_id = ?, season_history_json = ?, manager_state_json = ?, updated_at = ?
+               WHERE id = 1`,
+            )
+            .run(
+              CURRENT_SCHEMA_VERSION,
+              snapshot.seed,
+              snapshot.seasonYear,
+              snapshot.currentDate,
+              options.userClubId,
+              snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
+              snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
+              now,
+            )
+        : saveDb.sqlite
+            .prepare(
+              `UPDATE meta_state
+               SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
+                   season_history_json = ?, manager_state_json = ?, updated_at = ?
+               WHERE id = 1`,
+            )
+            .run(
+              CURRENT_SCHEMA_VERSION,
+              snapshot.seed,
+              snapshot.seasonYear,
+              snapshot.currentDate,
+              snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
+              snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
+              now,
+            );
       if (result.changes === 0) {
         throw new Error(`Missing meta_state in save database: ${saveId}`);
       }
@@ -890,6 +1553,9 @@ export function persistWorldChanges(
     saveDb.close();
   }
 }
+
+/** Alias for `persistWorldChanges` for Milestone 2 persistence call sites. */
+export const saveWorldSnapshot = persistWorldChanges;
 
 /**
  * Closes open handles and deletes the save database, SQLite sidecars, and checkpoint directory.

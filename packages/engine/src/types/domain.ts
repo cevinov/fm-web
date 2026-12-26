@@ -1,5 +1,20 @@
 import type { Tactic } from './tactics.js';
 import type { MatchReport } from './match.js';
+import type {
+  ActiveLoan,
+  BoardExpectation,
+  ContractNegotiation,
+  FinanceLedgerEntry,
+  InstallmentSchedule,
+  ManagerPerformanceState,
+  PendingTransfer,
+  PlayerLoanInfo,
+  ShortlistEntry,
+  TransferClause,
+  TransferHistoryEntry,
+  TransferOffer,
+  TransferStatus,
+} from './transfers.js';
 
 /** Standard 14 Football Manager positional codes. */
 export const POSITION_CODES = [
@@ -169,6 +184,10 @@ export interface Player {
   goalBonusUsd?: number;
   cleanSheetBonusUsd?: number;
   careerStats?: PlayerCareerStats;
+  transferStatus?: TransferStatus;
+  askingPriceUsd?: number | null;
+  sellOnClubId?: string | null;
+  loanInfo?: PlayerLoanInfo | null;
 }
 
 /** Club infrastructure ratings (1..20 scale). */
@@ -332,6 +351,7 @@ export interface InboxMessage {
   relatedFixtureId?: string;
   relatedClubId?: string;
   relatedPlayerId?: string;
+  relatedOfferId?: string;
 }
 
 export interface SeasonSummary {
@@ -356,4 +376,15 @@ export interface WorldSnapshot {
   inbox: InboxMessage[];
   matchReports?: Record<string, MatchReport>;
   seasonHistory?: SeasonSummary[];
+  transferOffers?: TransferOffer[];
+  contractNegotiations?: ContractNegotiation[];
+  activeLoans?: ActiveLoan[];
+  pendingTransfers?: PendingTransfer[];
+  installmentSchedules?: InstallmentSchedule[];
+  transferClauses?: TransferClause[];
+  transferHistory?: TransferHistoryEntry[];
+  shortlist?: ShortlistEntry[];
+  financeLedger?: FinanceLedgerEntry[];
+  managerState?: ManagerPerformanceState;
+  boardExpectations?: BoardExpectation[];
 }

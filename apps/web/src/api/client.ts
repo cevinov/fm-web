@@ -1,13 +1,36 @@
 import type {
+  ActiveLoan,
+  AgreedPlayingTime,
+  BoardExpectation,
+  BoardExpectationStatus,
   Club,
+  ClubFinancesSummary,
+  ContractNegotiation,
+  ContractNegotiationType,
   DayTickStopReason,
+  FfpSummary,
   Fixture,
   InboxMessage,
+  InstallmentSchedule,
   League,
+  ManagerPerformanceState,
   Nation,
+  PendingTransfer,
   Player,
+  PlayerValuation,
+  PositionCode,
+  ShortlistEntry,
   StandingRow,
   Tactic,
+  TransferBonusTerms,
+  TransferClause,
+  TransferHistoryEntry,
+  TransferInstallmentTerms,
+  TransferOffer,
+  TransferOfferAction,
+  TransferOfferType,
+  TransferStatus,
+  TransferWindowStatus,
 } from '@fm-web/engine';
 
 export interface AuthStatusResponse {
@@ -114,6 +137,14 @@ export interface EnrichedFixture extends Fixture {
   awayShortName: string;
 }
 
+export interface ManagerPerformanceSummary extends ManagerPerformanceState {
+  boardConfidence: number;
+  boardTarget: string;
+  boardTargetMaxPosition: number | null;
+  expectationStatus: BoardExpectationStatus;
+  currentLeaguePosition: number | null;
+}
+
 export interface DashboardPayload {
   saveId: string;
   managerName: string;
@@ -142,6 +173,11 @@ export interface DashboardPayload {
     suspended: number;
   };
   tactic: Tactic;
+  transferWindow?: TransferWindowStatus;
+  activeTransferAlertsCount?: number;
+  ffpStatus?: FfpSummary;
+  managerPerformance?: ManagerPerformanceSummary;
+  availableTakeoverClubs?: Club[];
 }
 
 export interface InboxResponse {
@@ -192,11 +228,299 @@ export interface ContinueResponse {
   newInboxItems: InboxMessage[];
   nextFixture: EnrichedFixture | null;
   unreadInboxCount: number;
+  managerState?: ManagerPerformanceState;
+  availableTakeoverClubs?: Club[];
+}
+
+export type TransferSearchFilter =
+  | 'ALL'
+  | 'FREE_AGENTS'
+  | 'BOSMAN'
+  | 'TRANSFER_LISTED'
+  | 'LOAN_LISTED'
+  | 'SHORTLIST';
+
+export type TransferSearchSort =
+  | 'value_desc'
+  | 'value_asc'
+  | 'ca_desc'
+  | 'ca_asc'
+  | 'age_asc'
+  | 'age_desc'
+  | 'wage_asc'
+  | 'wage_desc'
+  | 'expiry_asc';
+
+export interface TransferSearchParams {
+  q?: string;
+  position?: PositionCode | '';
+  minAge?: number;
+  maxAge?: number;
+  maxValueUsd?: number;
+  minCa?: number;
+  maxCa?: number;
+  leagueId?: string;
+  filter?: TransferSearchFilter;
+  expiringSoon?: boolean;
+  excludeOwnClub?: boolean;
+  sort?: TransferSearchSort;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface TransferSearchPlayer extends Player {
+  clubName: string;
+  clubShortName: string;
+  leagueId: string | null;
+  leagueName: string;
+  nationCode: string | null;
+  valuation: PlayerValuation;
+  isFreeAgent: boolean;
+  isBosmanEligible: boolean;
+  isShortlisted: boolean;
+  hasPendingTransfer: boolean;
+}
+
+export interface TransferSearchResponse {
+  players: TransferSearchPlayer[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  currentDate: string;
+}
+
+export interface EnrichedTransferOffer extends TransferOffer {
+  playerName: string;
+  playerShortName: string;
+  playerPosition: PositionCode;
+  playerAge: number;
+  playerCa: number;
+  fromClubName: string;
+  toClubName: string;
+}
+
+export interface EnrichedContractNegotiation extends ContractNegotiation {
+  playerName: string;
+  playerShortName: string;
+  playerPosition: PositionCode;
+  playerClubName: string;
+}
+
+export interface EnrichedActiveLoan extends ActiveLoan {
+  direction: 'IN' | 'OUT';
+  playerName: string;
+  playerShortName: string;
+  playerPosition: PositionCode;
+  playerAge: number;
+  playerCa: number;
+  parentClubName: string;
+  borrowingClubName: string;
+}
+
+export interface EnrichedPendingTransfer extends PendingTransfer {
+  direction: 'IN' | 'OUT';
+  playerName: string;
+  playerShortName: string;
+  playerPosition: PositionCode;
+  fromClubName: string;
+  toClubName: string;
+}
+
+export interface EnrichedShortlistEntry extends ShortlistEntry {
+  player: Player | null;
+  clubName: string;
+  isFreeAgent: boolean;
+  isBosmanEligible: boolean;
+  valuation: PlayerValuation | null;
+}
+
+export interface TransfersHubFinances {
+  balanceUsd: number;
+  transferBudgetUsd: number;
+  reservedTransferBudgetUsd: number;
+  availableTransferBudgetUsd: number;
+  wageBudgetWeeklyUsd: number;
+  committedWeeklyWagesUsd: number;
+  availableWeeklyWagesUsd: number;
+}
+
+export interface TransfersHubResponse {
+  userClubId: string;
+  seasonYear: number;
+  currentDate: string;
+  transferWindow: TransferWindowStatus;
+  ffp: FfpSummary;
+  finances: TransfersHubFinances;
+  outgoingOffers: EnrichedTransferOffer[];
+  incomingOffers: EnrichedTransferOffer[];
+  contractNegotiations: EnrichedContractNegotiation[];
+  activeLoans: EnrichedActiveLoan[];
+  pendingTransfers: EnrichedPendingTransfer[];
+  shortlist: EnrichedShortlistEntry[];
+  transferHistory: TransferHistoryEntry[];
+  expiringSquadPlayers: Player[];
+  activeTransferAlertsCount: number;
+}
+
+export interface CreateTransferOfferPayload {
+  playerId: string;
+  offerType: TransferOfferType;
+  upfrontFeeUsd?: number;
+  installments?: TransferInstallmentTerms | null;
+  bonuses?: TransferBonusTerms;
+  sellOnPct?: number;
+  loanWageSplitPct?: number | null;
+  monthlyLoanFeeUsd?: number | null;
+  optionalBuyFeeUsd?: number | null;
+  mandatoryBuyFeeUsd?: number | null;
+  loanEndDate?: string | null;
+  proposedPlayingTime?: AgreedPlayingTime;
+}
+
+export interface CreateTransferOfferResponse {
+  offer: TransferOffer;
+  immediateLoanAccepted: boolean;
+  completedLoan: ActiveLoan | null;
+  pendingTransfer: PendingTransfer | null;
+}
+
+export interface RespondTransferOfferPayload {
+  action: TransferOfferAction;
+  upfrontFeeUsd?: number;
+  installments?: TransferInstallmentTerms | null;
+  bonuses?: TransferBonusTerms;
+  sellOnPct?: number;
+  loanWageSplitPct?: number | null;
+  monthlyLoanFeeUsd?: number | null;
+  optionalBuyFeeUsd?: number | null;
+  mandatoryBuyFeeUsd?: number | null;
+  proposedPlayingTime?: AgreedPlayingTime;
+}
+
+export interface RespondTransferOfferResponse {
+  offer: TransferOffer;
+  immediateLoanAccepted: boolean;
+  completedTransfer: TransferHistoryEntry | null;
+  completedLoan: ActiveLoan | null;
+  pendingTransfer: PendingTransfer | null;
+  ffp: FfpSummary;
+}
+
+export interface UpdatePlayerTransferStatusPayload {
+  transferStatus: TransferStatus;
+  askingPriceUsd?: number | null;
+  offerToClubs?: boolean;
+}
+
+export interface UpdatePlayerTransferStatusResponse {
+  player: Player;
+  generatedOffers: TransferOffer[];
+  inboxItems: InboxMessage[];
+}
+
+export interface ExerciseLoanBuyOptionResponse {
+  negotiation: ContractNegotiation;
+  loan: ActiveLoan;
+}
+
+export interface RecallLoanResponse {
+  ok: boolean;
+  loan: ActiveLoan;
+}
+
+export interface AddShortlistResponse {
+  ok: boolean;
+  entry: ShortlistEntry;
+  shortlistCount: number;
+}
+
+export interface RemoveShortlistResponse {
+  ok: boolean;
+  removed: boolean;
+  shortlistCount: number;
+}
+
+export interface StartContractNegotiationPayload {
+  playerId: string;
+  negotiationType: ContractNegotiationType;
+  linkedOfferId?: string | null;
+  linkedLoanId?: string | null;
+  proposedPlayingTime?: AgreedPlayingTime;
+}
+
+export interface StartContractNegotiationResponse {
+  negotiation: ContractNegotiation;
+}
+
+export interface SubmitContractOfferPayload {
+  wageWeeklyUsd: number;
+  contractYears: number;
+  agreedPlayingTime: AgreedPlayingTime;
+  appearanceBonusUsd?: number;
+  goalBonusUsd?: number;
+  cleanSheetBonusUsd?: number;
+  releaseClauseUsd?: number | null;
+  signingBonusUsd?: number;
+}
+
+export interface SubmitContractOfferResponse {
+  negotiation: ContractNegotiation;
+  signed: boolean;
+  completedTransfer: TransferHistoryEntry | null;
+  pendingTransfer: PendingTransfer | null;
+  player: Player | null;
+}
+
+export interface WithdrawContractNegotiationResponse {
+  negotiation: ContractNegotiation;
+  linkedOffer: TransferOffer | null;
+}
+
+export interface EnrichedInstallmentSchedule extends InstallmentSchedule {
+  playerName: string;
+  fromClubName: string;
+  toClubName: string;
+}
+
+export interface EnrichedTransferClause extends TransferClause {
+  playerName: string;
+  fromClubName: string;
+  toClubName: string;
+}
+
+export interface FinancesSummaryResponse
+  extends Omit<
+    ClubFinancesSummary,
+    'upcomingInstallmentsOut' | 'upcomingInstallmentsIn' | 'activeClauses'
+  > {
+  upcomingInstallmentsOut: EnrichedInstallmentSchedule[];
+  upcomingInstallmentsIn: EnrichedInstallmentSchedule[];
+  activeClauses: EnrichedTransferClause[];
+  clubName: string;
+  currentDate: string;
+  managerPerformance: ManagerPerformanceSummary;
+  boardExpectation: BoardExpectation | null;
+  availableTakeoverClubs: Club[];
+}
+
+export interface UpdateBudgetSplitResponse {
+  club: Club;
+  finances: ClubFinancesSummary;
+}
+
+export interface TakeManagerJobResponse {
+  ok: boolean;
+  userClubId: string;
+  clubSlotKey: string;
+  club: Club;
+  managerState: ManagerPerformanceState;
 }
 
 /** Structured error thrown by the FM-Web REST client. */
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
   readonly retryAfterSeconds?: number;
   readonly errors?: string[];
   readonly warnings?: string[];
@@ -205,6 +529,7 @@ export class ApiError extends Error {
     status: number,
     message: string,
     extra?: {
+      code?: string;
       retryAfterSeconds?: number;
       errors?: string[];
       warnings?: string[];
@@ -213,6 +538,7 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = extra?.code;
     this.retryAfterSeconds = extra?.retryAfterSeconds;
     this.errors = extra?.errors;
     this.warnings = extra?.warnings;
@@ -258,6 +584,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
         : `Request failed with status ${res.status}`;
 
     throw new ApiError(res.status, message, {
+      code: typeof payload?.code === 'string' ? payload.code : undefined,
       retryAfterSeconds,
       errors: Array.isArray(payload?.errors) ? (payload.errors as string[]) : undefined,
       warnings: Array.isArray(payload?.warnings) ? (payload.warnings as string[]) : undefined,
@@ -515,5 +842,190 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ maxDays }),
     });
+  },
+
+  searchTransferPlayers(
+    saveId: string,
+    params?: TransferSearchParams,
+  ): Promise<TransferSearchResponse> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.position) qs.set('position', params.position);
+    if (params?.minAge !== undefined) qs.set('minAge', String(params.minAge));
+    if (params?.maxAge !== undefined) qs.set('maxAge', String(params.maxAge));
+    if (params?.maxValueUsd !== undefined) qs.set('maxValueUsd', String(params.maxValueUsd));
+    if (params?.minCa !== undefined) qs.set('minCa', String(params.minCa));
+    if (params?.maxCa !== undefined) qs.set('maxCa', String(params.maxCa));
+    if (params?.leagueId) qs.set('leagueId', params.leagueId);
+    if (params?.filter) qs.set('filter', params.filter);
+    if (params?.expiringSoon !== undefined) {
+      qs.set('expiringSoon', params.expiringSoon ? 'true' : 'false');
+    }
+    if (params?.excludeOwnClub !== undefined) {
+      qs.set('excludeOwnClub', params.excludeOwnClub ? 'true' : 'false');
+    }
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.page !== undefined) qs.set('page', String(params.page));
+    if (params?.pageSize !== undefined) qs.set('pageSize', String(params.pageSize));
+    const queryStr = qs.toString();
+    return requestJson<TransferSearchResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/search${queryStr ? `?${queryStr}` : ''}`,
+    );
+  },
+
+  getTransfersHub(saveId: string): Promise<TransfersHubResponse> {
+    return requestJson<TransfersHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/hub`,
+    );
+  },
+
+  createTransferOffer(
+    saveId: string,
+    body: CreateTransferOfferPayload,
+  ): Promise<CreateTransferOfferResponse> {
+    return requestJson<CreateTransferOfferResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/offers`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  respondTransferOffer(
+    saveId: string,
+    offerId: string,
+    body: RespondTransferOfferPayload,
+  ): Promise<RespondTransferOfferResponse> {
+    return requestJson<RespondTransferOfferResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/offers/${encodeURIComponent(offerId)}/respond`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  updatePlayerTransferStatus(
+    saveId: string,
+    playerId: string,
+    body: UpdatePlayerTransferStatusPayload,
+  ): Promise<UpdatePlayerTransferStatusResponse> {
+    return requestJson<UpdatePlayerTransferStatusResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/players/${encodeURIComponent(playerId)}/status`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  exerciseLoanBuyOption(
+    saveId: string,
+    loanId: string,
+    body?: { proposedPlayingTime?: AgreedPlayingTime },
+  ): Promise<ExerciseLoanBuyOptionResponse> {
+    return requestJson<ExerciseLoanBuyOptionResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/loans/${encodeURIComponent(loanId)}/exercise-buy`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      },
+    );
+  },
+
+  recallLoan(saveId: string, loanId: string): Promise<RecallLoanResponse> {
+    return requestJson<RecallLoanResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/loans/${encodeURIComponent(loanId)}/recall`,
+      {
+        method: 'POST',
+      },
+    );
+  },
+
+  addShortlist(saveId: string, playerId: string): Promise<AddShortlistResponse> {
+    return requestJson<AddShortlistResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/shortlist/${encodeURIComponent(playerId)}`,
+      {
+        method: 'POST',
+      },
+    );
+  },
+
+  removeShortlist(saveId: string, playerId: string): Promise<RemoveShortlistResponse> {
+    return requestJson<RemoveShortlistResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/transfers/shortlist/${encodeURIComponent(playerId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  },
+
+  startContractNegotiation(
+    saveId: string,
+    body: StartContractNegotiationPayload,
+  ): Promise<StartContractNegotiationResponse> {
+    return requestJson<StartContractNegotiationResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/contracts/start`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  submitContractOffer(
+    saveId: string,
+    negotiationId: string,
+    body: SubmitContractOfferPayload,
+  ): Promise<SubmitContractOfferResponse> {
+    return requestJson<SubmitContractOfferResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/contracts/${encodeURIComponent(negotiationId)}/offer`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  withdrawContractNegotiation(
+    saveId: string,
+    negotiationId: string,
+  ): Promise<WithdrawContractNegotiationResponse> {
+    return requestJson<WithdrawContractNegotiationResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/contracts/${encodeURIComponent(negotiationId)}/withdraw`,
+      {
+        method: 'POST',
+      },
+    );
+  },
+
+  getFinances(saveId: string): Promise<FinancesSummaryResponse> {
+    return requestJson<FinancesSummaryResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/finances`,
+    );
+  },
+
+  updateBudgetSplit(
+    saveId: string,
+    transferBudgetUsd: number,
+  ): Promise<UpdateBudgetSplitResponse> {
+    return requestJson<UpdateBudgetSplitResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/finances/budget-split`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ transferBudgetUsd }),
+      },
+    );
+  },
+
+  takeManagerJob(saveId: string, clubId: string): Promise<TakeManagerJobResponse> {
+    return requestJson<TakeManagerJobResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/manager/take-job`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ clubId }),
+      },
+    );
   },
 };

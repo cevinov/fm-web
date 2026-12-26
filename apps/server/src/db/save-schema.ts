@@ -1,14 +1,15 @@
-import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const metaState = sqliteTable('meta_state', {
   id: integer('id').primaryKey(),
-  schemaVersion: integer('schema_version').notNull().default(1),
+  schemaVersion: integer('schema_version').notNull().default(2),
   seed: integer('seed').notNull(),
   seasonYear: integer('season_year').notNull(),
   currentDate: text('current_date').notNull(),
   userClubId: text('user_club_id').notNull(),
   managerName: text('manager_name').notNull(),
   seasonHistoryJson: text('season_history_json'),
+  managerStateJson: text('manager_state_json'),
   updatedAt: integer('updated_at').notNull(),
 });
 
@@ -214,6 +215,7 @@ export const inboxMessages = sqliteTable(
     relatedFixtureId: text('related_fixture_id'),
     relatedClubId: text('related_club_id'),
     relatedPlayerId: text('related_player_id'),
+    relatedOfferId: text('related_offer_id'),
     sortOrder: integer('sort_order').notNull().default(0),
   },
   (table) => [
@@ -223,7 +225,7 @@ export const inboxMessages = sqliteTable(
   ],
 );
 
-// Forward-ready tables for Milestones 2–4
+// Milestone 2–4 tables
 export const transferOffers = sqliteTable(
   'transfer_offers',
   {
@@ -237,9 +239,16 @@ export const transferOffers = sqliteTable(
     bonusesJson: text('bonuses_json').notNull(),
     sellOnPct: integer('sell_on_pct').notNull().default(0),
     loanWageSplitPct: integer('loan_wage_split_pct'),
+    monthlyLoanFeeUsd: integer('monthly_loan_fee_usd'),
     optionalBuyFeeUsd: integer('optional_buy_fee_usd'),
     mandatoryBuyFeeUsd: integer('mandatory_buy_fee_usd'),
+    loanEndDate: text('loan_end_date'),
     status: text('status').notNull(),
+    round: integer('round').notNull().default(1),
+    patience: integer('patience').notNull().default(100),
+    lastActor: text('last_actor').notNull().default('USER'),
+    negotiationLogJson: text('negotiation_log_json').notNull().default('[]'),
+    askingPriceUsd: integer('asking_price_usd'),
     expiresDate: text('expires_date').notNull(),
     createdDate: text('created_date').notNull(),
     updatedAt: integer('updated_at').notNull(),
@@ -247,6 +256,171 @@ export const transferOffers = sqliteTable(
   (table) => [
     index('idx_transfer_offers_player_id').on(table.playerId),
     index('idx_transfer_offers_status').on(table.status),
+  ],
+);
+
+export const contractNegotiations = sqliteTable(
+  'contract_negotiations',
+  {
+    id: text('id').primaryKey(),
+    playerId: text('player_id').notNull(),
+    clubId: text('club_id').notNull(),
+    linkedOfferId: text('linked_offer_id'),
+    negotiationType: text('negotiation_type').notNull(),
+    status: text('status').notNull(),
+    round: integer('round').notNull().default(1),
+    patience: integer('patience').notNull().default(100),
+    currentDemandJson: text('current_demand_json').notNull(),
+    lastOfferJson: text('last_offer_json'),
+    negotiationLogJson: text('negotiation_log_json').notNull().default('[]'),
+    createdDate: text('created_date').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_contract_negotiations_player_id').on(table.playerId),
+    index('idx_contract_negotiations_club_id').on(table.clubId),
+    index('idx_contract_negotiations_status').on(table.status),
+  ],
+);
+
+export const activeLoans = sqliteTable(
+  'active_loans',
+  {
+    id: text('id').primaryKey(),
+    playerId: text('player_id').notNull(),
+    parentClubId: text('parent_club_id').notNull(),
+    borrowingClubId: text('borrowing_club_id').notNull(),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+    wageSplitPct: integer('wage_split_pct').notNull(),
+    monthlyFeeUsd: integer('monthly_fee_usd').notNull(),
+    optionalBuyFeeUsd: integer('optional_buy_fee_usd'),
+    mandatoryBuyFeeUsd: integer('mandatory_buy_fee_usd'),
+    recallable: integer('recallable', { mode: 'boolean' }),
+    preAgreedContractJson: text('pre_agreed_contract_json'),
+    status: text('status').notNull(),
+  },
+  (table) => [
+    index('idx_active_loans_player_id').on(table.playerId),
+    index('idx_active_loans_parent_club_id').on(table.parentClubId),
+    index('idx_active_loans_borrowing_club_id').on(table.borrowingClubId),
+    index('idx_active_loans_status').on(table.status),
+  ],
+);
+
+export const pendingTransfers = sqliteTable(
+  'pending_transfers',
+  {
+    id: text('id').primaryKey(),
+    playerId: text('player_id').notNull(),
+    fromClubId: text('from_club_id').notNull(),
+    toClubId: text('to_club_id').notNull(),
+    transferType: text('transfer_type').notNull(),
+    effectiveDate: text('effective_date').notNull(),
+    feeUsd: integer('fee_usd').notNull(),
+    installmentAmountUsd: integer('installment_amount_usd').notNull().default(0),
+    installmentMonths: integer('installment_months').notNull().default(0),
+    bonusesJson: text('bonuses_json').notNull().default('{}'),
+    sellOnPct: integer('sell_on_pct').notNull().default(0),
+    contractTermsJson: text('contract_terms_json'),
+    loanTermsJson: text('loan_terms_json'),
+    status: text('status').notNull(),
+  },
+  (table) => [
+    index('idx_pending_transfers_effective_date').on(table.effectiveDate),
+    index('idx_pending_transfers_status').on(table.status),
+    index('idx_pending_transfers_player_id').on(table.playerId),
+  ],
+);
+
+export const installmentSchedules = sqliteTable(
+  'installment_schedules',
+  {
+    id: text('id').primaryKey(),
+    fromClubId: text('from_club_id').notNull(),
+    toClubId: text('to_club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    monthlyAmountUsd: integer('monthly_amount_usd').notNull(),
+    remainingMonths: integer('remaining_months').notNull(),
+    nextDueDate: text('next_due_date').notNull(),
+  },
+  (table) => [
+    index('idx_installment_schedules_from_club_id').on(table.fromClubId),
+    index('idx_installment_schedules_to_club_id').on(table.toClubId),
+    index('idx_installment_schedules_next_due_date').on(table.nextDueDate),
+  ],
+);
+
+export const transferClauses = sqliteTable(
+  'transfer_clauses',
+  {
+    id: text('id').primaryKey(),
+    fromClubId: text('from_club_id').notNull(),
+    toClubId: text('to_club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    clauseType: text('clause_type').notNull(),
+    threshold: integer('threshold').notNull(),
+    currentProgress: integer('current_progress').notNull().default(0),
+    payoutUsd: integer('payout_usd').notNull(),
+    status: text('status').notNull(),
+  },
+  (table) => [
+    index('idx_transfer_clauses_player_id').on(table.playerId),
+    index('idx_transfer_clauses_status').on(table.status),
+  ],
+);
+
+export const transferHistory = sqliteTable(
+  'transfer_history',
+  {
+    id: text('id').primaryKey(),
+    seasonYear: integer('season_year').notNull(),
+    date: text('date').notNull(),
+    playerId: text('player_id').notNull(),
+    playerName: text('player_name').notNull(),
+    fromClubId: text('from_club_id').notNull(),
+    fromClubName: text('from_club_name').notNull(),
+    toClubId: text('to_club_id').notNull(),
+    toClubName: text('to_club_name').notNull(),
+    transferType: text('transfer_type').notNull(),
+    feeUsd: integer('fee_usd').notNull(),
+  },
+  (table) => [
+    index('idx_transfer_history_season_year').on(table.seasonYear),
+    index('idx_transfer_history_date').on(table.date),
+    index('idx_transfer_history_player_id').on(table.playerId),
+  ],
+);
+
+export const shortlist = sqliteTable(
+  'shortlist',
+  {
+    clubId: text('club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    addedDate: text('added_date').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.clubId, table.playerId] }),
+    index('idx_shortlist_club_id').on(table.clubId),
+  ],
+);
+
+export const financeLedger = sqliteTable(
+  'finance_ledger',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    month: text('month').notNull(),
+    date: text('date').notNull(),
+    category: text('category').notNull(),
+    amountUsd: integer('amount_usd').notNull(),
+    description: text('description').notNull(),
+  },
+  (table) => [
+    index('idx_finance_ledger_club_id').on(table.clubId),
+    index('idx_finance_ledger_season_year').on(table.seasonYear),
+    index('idx_finance_ledger_month').on(table.month),
   ],
 );
 
@@ -298,6 +472,7 @@ export const boardExpectations = sqliteTable(
     competitionId: text('competition_id').notNull(),
     expectationType: text('expectation_type').notNull(),
     targetValue: text('target_value').notNull(),
+    targetMaxPosition: integer('target_max_position'),
     importance: text('importance').notNull(),
     boardConfidence: integer('board_confidence').notNull(),
     status: text('status').notNull(),
@@ -318,6 +493,14 @@ export const saveSchema = {
   matchReports,
   inboxMessages,
   transferOffers,
+  contractNegotiations,
+  activeLoans,
+  pendingTransfers,
+  installmentSchedules,
+  transferClauses,
+  transferHistory,
+  shortlist,
+  financeLedger,
   scoutingAssignments,
   playerPromises,
   boardExpectations,

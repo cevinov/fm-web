@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { InboxCategory, InboxMessage } from '@fm-web/engine';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { InboxCategory, InboxMessage, TransferOfferStatus } from '@fm-web/engine';
 import {
   Activity,
   AlertCircle,
   CalendarClock,
+  Check,
+  Clock,
   DollarSign,
+  Handshake,
   Inbox as InboxIcon,
   MailOpen,
   ShieldAlert,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { useGameStore } from '../store/gameStore.js';
 import {
@@ -78,13 +82,24 @@ export function InboxPage() {
   const loadInbox = useGameStore((s) => s.loadInbox);
   const markInboxRead = useGameStore((s) => s.markInboxRead);
   const setActiveTab = useGameStore((s) => s.setActiveTab);
+  const transfersHub = useGameStore((s) => s.transfersHub);
+  const transfersHubLoading = useGameStore((s) => s.transfersHubLoading);
+  const transferActionLoading = useGameStore((s) => s.transferActionLoading);
+  const loadTransfersHub = useGameStore((s) => s.loadTransfersHub);
+  const respondTransferOffer = useGameStore((s) => s.respondTransferOffer);
+  const openTransferModal = useGameStore((s) => s.openTransferModal);
+  const openContractModal = useGameStore((s) => s.openContractModal);
 
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | InboxCategory>('ALL');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [offerActionStatus, setOfferActionStatus] = useState<Record<string, TransferOfferStatus>>({});
+  const hubHydrateKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSelectedMsgId(null);
+    setOfferActionStatus({});
+    hubHydrateKeyRef.current = null;
   }, [activeSaveId]);
 
   useEffect(() => {
@@ -108,10 +123,62 @@ export function InboxPage() {
     return inboxMessages.find((m) => m.id === selectedMsgId) ?? null;
   }, [inboxMessages, selectedMsgId]);
 
+  useEffect(() => {
+    if (transfersHub) {
+      hubHydrateKeyRef.current = null;
+      return;
+    }
+    if (!activeSaveId || !selectedMessage?.relatedOfferId || transfersHubLoading) return;
+    const key = `${activeSaveId}:${selectedMessage.relatedOfferId}`;
+    if (hubHydrateKeyRef.current === key) return;
+    hubHydrateKeyRef.current = key;
+    void loadTransfersHub({ silent: true });
+  }, [
+    activeSaveId,
+    selectedMessage?.relatedOfferId,
+    transfersHub,
+    transfersHubLoading,
+    loadTransfersHub,
+  ]);
+
   const handleSelectMessage = (msg: InboxMessage) => {
     setSelectedMsgId(msg.id);
     if (!msg.read) {
       void markInboxRead(msg.id);
+    }
+  };
+
+  const linkedHubOffer = useMemo(() => {
+    const offerId = selectedMessage?.relatedOfferId;
+    if (!offerId || !transfersHub) return null;
+    return (
+      transfersHub.incomingOffers.find((o) => o.id === offerId) ??
+      transfersHub.outgoingOffers.find((o) => o.id === offerId) ??
+      null
+    );
+  }, [selectedMessage, transfersHub]);
+
+  const effectiveOfferStatus: TransferOfferStatus | null = selectedMessage?.relatedOfferId
+    ? (linkedHubOffer?.status ?? offerActionStatus[selectedMessage.relatedOfferId] ?? null)
+    : null;
+
+  const isOfferActionable =
+    selectedMessage?.category === 'TRANSFER' &&
+    Boolean(selectedMessage.relatedOfferId) &&
+    (effectiveOfferStatus === null ||
+      effectiveOfferStatus === 'NEGOTIATING' ||
+      effectiveOfferStatus === 'COUNTERED');
+
+  const handleInlineOfferAction = async (
+    offerId: string,
+    action: 'ACCEPT' | 'REJECT' | 'DEFER',
+  ) => {
+    const res = await respondTransferOffer(offerId, { action });
+    if (res?.offer) {
+      setOfferActionStatus((prev) => ({
+        ...prev,
+        [offerId]: res.offer.status,
+      }));
     }
   };
 
@@ -406,7 +473,109 @@ export function InboxPage() {
                   {selectedMessage.body}
                 </div>
 
+                {selectedMessage.category === 'TRANSFER' && selectedMessage.relatedOfferId ? (
+                  <div
+                    data-testid="inbox-transfer-offer-actions"
+                    className="rounded-md border border-violet-500/35 bg-[#121826] p-3 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold uppercase tracking-wider text-violet-300">
+                        Transfer Offer Decision
+                      </span>
+                      {effectiveOfferStatus ? (
+                        <span className="rounded border border-[#2c3a54] bg-[#0b0f17] px-2 py-0.5 text-[10px] font-bold uppercase text-slate-200">
+                          {effectiveOfferStatus.replace(/_/g, ' ')}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {isOfferActionable ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={transferActionLoading}
+                          onClick={() =>
+                            void handleInlineOfferAction(selectedMessage.relatedOfferId!, 'ACCEPT')
+                          }
+                          className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50 transition-colors"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Accept</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={transferActionLoading}
+                          onClick={() =>
+                            openTransferModal({
+                              offerId: selectedMessage.relatedOfferId!,
+                              offer: linkedHubOffer,
+                              playerId: selectedMessage.relatedPlayerId,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 transition-colors"
+                        >
+                          <Handshake className="h-3.5 w-3.5" />
+                          <span>Negotiate</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={transferActionLoading}
+                          onClick={() =>
+                            void handleInlineOfferAction(selectedMessage.relatedOfferId!, 'REJECT')
+                          }
+                          className="inline-flex items-center gap-1.5 rounded border border-rose-500/45 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50 transition-colors"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Reject</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={transferActionLoading}
+                          onClick={() =>
+                            void handleInlineOfferAction(selectedMessage.relatedOfferId!, 'DEFER')
+                          }
+                          className="inline-flex items-center gap-1.5 rounded border border-[#2d3c56] bg-[#151c28] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-[#1d2738] disabled:opacity-50 transition-colors"
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          <span>Defer</span>
+                        </button>
+                      </div>
+                    ) : effectiveOfferStatus === 'CONTRACT_STAGE' &&
+                      selectedMessage.relatedPlayerId ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openContractModal({
+                              playerId: selectedMessage.relatedPlayerId!,
+                              negotiationType: 'TRANSFER',
+                              linkedOfferId: selectedMessage.relatedOfferId!,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 transition-colors"
+                        >
+                          <Handshake className="h-3.5 w-3.5" />
+                          <span>Open Contract Talks</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-400">
+                        This transfer offer is closed ({effectiveOfferStatus?.replace(/_/g, ' ')}).
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
                 <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#1c2537]">
+                  {selectedMessage.category === 'TRANSFER' ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('transfers')}
+                      className="rounded border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
+                    >
+                      Open Transfer Hub
+                    </button>
+                  ) : null}
                   {selectedMessage.relatedPlayerId ? (
                     <button
                       type="button"

@@ -265,7 +265,7 @@ describe('AI Match Resolver Calibration & Season Promotion/Relegation', () => {
 
     const rolled = rolloverSeason(world, createRng(99));
     expect(rolled.world.seasonYear).toBe(2026);
-    expect(rolled.world.currentDate).toBe('2026-08-01');
+    expect(rolled.world.currentDate).toBe('2026-07-01');
     for (const id of relegatedIds) {
       expect(rolled.world.clubs.find((c) => c.id === id)!.leagueId).toBe(engT2.id);
     }
@@ -333,19 +333,19 @@ describe('AI Match Resolver Calibration & Season Promotion/Relegation', () => {
     const lowMedPlayer = world.players.find((p) => p.clubId === lowMedClub.id)!;
     highMedPlayer.condition = 70;
     lowMedPlayer.condition = 70;
-    highMedPlayer.injuryDaysRemaining = 12;
-    lowMedPlayer.injuryDaysRemaining = 12;
+    highMedPlayer.injuryDaysRemaining = 60;
+    lowMedPlayer.injuryDaysRemaining = 60;
 
     // Also tire a user player to check recovery
     userPlayers[0].condition = 75;
 
-    // Current date is 2025-08-01; first matchday is 2025-08-16 (15 days later)
+    // Current date is 2025-07-01; first matchday is 2025-08-16 (46 days later)
     let state = world;
     const rng = createRng(101);
     let reachedUserMatch = false;
     let totalResolved = 0;
 
-    for (let step = 0; step < 20; step++) {
+    for (let step = 0; step < 50; step++) {
       const res = advanceOneDay(state, userClub.id, rng);
       state = res.world;
       totalResolved += res.resolvedFixtures.length;

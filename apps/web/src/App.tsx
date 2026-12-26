@@ -1,8 +1,13 @@
 import { useEffect } from 'react';
+import { FREE_AGENT_CLUB_ID } from '@fm-web/engine';
 import { StatusBanner } from './components/common/StatusBanner.js';
 import { AppShell } from './components/layout/AppShell.js';
+import { ContractNegotiationModal } from './components/transfers/ContractNegotiationModal.js';
+import { TransferNegotiationModal } from './components/transfers/TransferNegotiationModal.js';
+import { SackedModal } from './components/manager/SackedModal.js';
 import { CompetitionsPage } from './pages/CompetitionsPage.js';
 import { DataGuidePage } from './pages/DataGuidePage.js';
+import { FinancesPage } from './pages/FinancesPage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MatchDayPage } from './pages/MatchDayPage.js';
@@ -10,6 +15,7 @@ import { PlayerProfilePage } from './pages/PlayerProfilePage.js';
 import { SaveManagerPage } from './pages/SaveManagerPage.js';
 import { SquadPage } from './pages/SquadPage.js';
 import { TacticsPage } from './pages/TacticsPage.js';
+import { TransfersPage } from './pages/TransfersPage.js';
 import { useGameStore } from './store/gameStore.js';
 
 /**
@@ -31,6 +37,8 @@ export function App() {
   const selectedPlayerProfile = useGameStore((s) => s.selectedPlayerProfile);
   const selectedPlayerClub = useGameStore((s) => s.selectedPlayerClub);
   const playerProfileLoading = useGameStore((s) => s.playerProfileLoading);
+  const transferModalTarget = useGameStore((s) => s.transferModalTarget);
+  const contractModalTarget = useGameStore((s) => s.contractModalTarget);
 
   const checkAuth = useGameStore((s) => s.checkAuth);
   const setActiveTab = useGameStore((s) => s.setActiveTab);
@@ -103,6 +111,9 @@ export function App() {
       currentDate={currentDate}
       nextFixture={dashboard?.nextFixture}
       unreadCount={unreadInboxCount}
+      activeTransferAlertsCount={dashboard?.activeTransferAlertsCount ?? 0}
+      managerPerformance={dashboard?.managerPerformance ?? null}
+      transferWindow={dashboard?.transferWindow ?? null}
       activeTab={activeTab}
       isMatchday={isMatchday}
       onSelectTab={setActiveTab}
@@ -122,7 +133,14 @@ export function App() {
         selectedPlayerId && selectedPlayerProfile ? (
           <PlayerProfilePage
             player={selectedPlayerProfile}
-            club={selectedPlayerClub ?? dashboard?.club ?? null}
+            club={
+              selectedPlayerProfile.clubId === FREE_AGENT_CLUB_ID
+                ? null
+                : (selectedPlayerClub ??
+                  (selectedPlayerProfile.clubId === dashboard?.club.id
+                    ? (dashboard?.club ?? null)
+                    : null))
+            }
             onBack={() => void selectPlayer(null)}
           />
         ) : selectedPlayerId && playerProfileLoading ? (
@@ -136,9 +154,17 @@ export function App() {
 
       {activeTab === 'tactics' ? <TacticsPage /> : null}
 
+      {activeTab === 'transfers' ? <TransfersPage /> : null}
+
+      {activeTab === 'finances' ? <FinancesPage /> : null}
+
       {activeTab === 'match' ? <MatchDayPage /> : null}
 
       {activeTab === 'data-guide' ? <DataGuidePage onOpenPackManager={openSaveManager} /> : null}
+
+      {transferModalTarget ? <TransferNegotiationModal /> : null}
+      {contractModalTarget ? <ContractNegotiationModal /> : null}
+      {dashboard?.managerPerformance?.status === 'SACKED' ? <SackedModal /> : null}
     </AppShell>
   );
 }

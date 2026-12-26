@@ -1,33 +1,50 @@
 import fs from 'node:fs';
 import {
+  computeFfpStatus,
   computeLeagueTable,
+  createDefaultManagerState,
   createDefaultTactic,
+  findAvailableTakeoverClubs,
+  getTransferWindowStatus,
+  type BoardExpectationStatus,
   type Club,
+  type FfpSummary,
   type Fixture,
   type InboxMessage,
   type League,
+  type ManagerPerformanceState,
   type Nation,
   type Player,
   type StandingRow,
   type Tactic,
+  type TransferWindowStatus,
+  type WorldSnapshot,
 } from '@fm-web/engine';
 import type { ServerConfig } from '../config.js';
 import { assertSafeId, getSaveDbPath } from './paths.js';
 import { openSaveDb } from './save-db.js';
 import {
+  mapActiveLoanRow,
+  mapBoardExpectationRow,
   mapClubRow,
+  mapFinanceLedgerRow,
   mapFixtureRow,
   mapInboxRow,
   mapLeagueRow,
   mapNationRow,
   mapPlayerRow,
+  mapStaffRow,
   mapTacticRow,
+  type ActiveLoanRowRecord,
+  type BoardExpectationRowRecord,
   type ClubRowRecord,
+  type FinanceLedgerRowRecord,
   type FixtureRowRecord,
   type InboxRowRecord,
   type LeagueRowRecord,
   type NationRowRecord,
   type PlayerRowRecord,
+  type StaffRowRecord,
   type TacticRowRecord,
 } from './save-mappers.js';
 
@@ -73,6 +90,14 @@ export interface EnrichedFixture extends Fixture {
   awayShortName: string;
 }
 
+export interface ManagerPerformanceSummary extends ManagerPerformanceState {
+  boardConfidence: number;
+  boardTarget: string;
+  boardTargetMaxPosition: number | null;
+  expectationStatus: BoardExpectationStatus;
+  currentLeaguePosition: number | null;
+}
+
 export interface DashboardPayload {
   saveId: string;
   managerName: string;
@@ -101,6 +126,11 @@ export interface DashboardPayload {
     suspended: number;
   };
   tactic: Tactic;
+  transferWindow: TransferWindowStatus;
+  activeTransferAlertsCount: number;
+  ffpStatus: FfpSummary;
+  managerPerformance: ManagerPerformanceSummary;
+  availableTakeoverClubs: Club[];
 }
 
 interface MetaStateRow {
@@ -109,12 +139,13 @@ interface MetaStateRow {
   current_date: string;
   user_club_id: string;
   manager_name: string;
+  manager_state_json: string | null;
 }
 
 function readMetaRow(sqlite: ReturnType<typeof openSaveDb>['sqlite'], saveId: string): MetaStateRow {
   const row = sqlite
     .prepare(
-      `SELECT seed, season_year, "current_date", user_club_id, manager_name
+      `SELECT seed, season_year, "current_date", user_club_id, manager_name, manager_state_json
        FROM meta_state WHERE id = 1`,
     )
     .get() as MetaStateRow | undefined;
@@ -301,6 +332,142 @@ export function getDashboardData(
       )
       .get() as { total_count: number; scheduled_count: number };
 
+    // Milestone 2 dashboard summaries: transfer window, active transfer alerts, FFP, manager performance & takeover clubs
+    const nationRow = sqlite
+      .prepare('SELECT id, code, name, reputation FROM nations WHERE id = ?')
+      .get(club.nationId) as NationRowRecord | undefined;
+    const nationCode =
+      nationRow?.code ??
+      (club.nationId.replace(/^nation-/i, '').toUpperCase().length === 3
+        ? club.nationId.replace(/^nation-/i, '').toUpperCase()
+        : 'ENG');
+    const transferWindow = getTransferWindowStatus(nationCode, meta.current_date, meta.season_year);
+
+    const activeOfferAlertsRow = sqlite
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM transfer_offers
+         WHERE (to_club_id = ? AND status IN ('NEGOTIATING', 'COUNTERED'))
+            OR (from_club_id = ? AND status IN ('COUNTERED', 'CONTRACT_STAGE'))`,
+      )
+      .get(club.id, club.id) as { cnt: number };
+    const activeNegAlertsRow = sqlite
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM contract_negotiations
+         WHERE club_id = ? AND status IN ('OPEN', 'COUNTERED')`,
+      )
+      .get(club.id) as { cnt: number };
+    const activeTransferAlertsCount =
+      (activeOfferAlertsRow?.cnt ?? 0) + (activeNegAlertsRow?.cnt ?? 0);
+
+    const staffRows = sqlite
+      .prepare(
+        `SELECT id, club_id, name, nationality, age, role,
+                attributes_json, wage_weekly_usd, contract_expiry, reputation
+         FROM staff WHERE club_id = ?`,
+      )
+      .all(club.id) as StaffRowRecord[];
+    const userStaff = staffRows.map(mapStaffRow);
+
+    const activeLoanRows = sqlite
+      .prepare(
+        `SELECT id, player_id, parent_club_id, borrowing_club_id, start_date, end_date,
+                wage_split_pct, monthly_fee_usd, optional_buy_fee_usd, mandatory_buy_fee_usd,
+                recallable, pre_agreed_contract_json, status
+         FROM active_loans
+         WHERE status = 'ACTIVE' AND (parent_club_id = ? OR borrowing_club_id = ?)`,
+      )
+      .all(club.id, club.id) as ActiveLoanRowRecord[];
+    const userLoans = activeLoanRows.map(mapActiveLoanRow);
+
+    const loanedOutPlayerIds = userLoans
+      .filter((l) => l.parentClubId === club.id && l.borrowingClubId !== club.id)
+      .map((l) => l.playerId);
+    const loanedOutPlayers: Player[] = [];
+    if (loanedOutPlayerIds.length > 0) {
+      const placeholders = loanedOutPlayerIds.map(() => '?').join(', ');
+      const loRows = sqlite
+        .prepare(
+          `SELECT id, club_id, name, short_name, nationality, age, date_of_birth,
+                  preferred_foot, primary_position, positions_json, attributes_json,
+                  condition, sharpness, fatigue, morale, form,
+                  knock_severity, injury_days_remaining, injury_type, suspended_matches,
+                  shirt_number, market_value_usd, wage, contract_expiry,
+                  agreed_playing_time, season_stats_json, extras_json
+           FROM players WHERE id IN (${placeholders})`,
+        )
+        .all(...loanedOutPlayerIds) as PlayerRowRecord[];
+      for (const r of loRows) {
+        loanedOutPlayers.push(mapPlayerRow(r));
+      }
+    }
+
+    const ledgerRows = sqlite
+      .prepare(
+        `SELECT id, club_id, season_year, month, date, category, amount_usd, description
+         FROM finance_ledger WHERE club_id = ? AND season_year = ?`,
+      )
+      .all(club.id, meta.season_year) as FinanceLedgerRowRecord[];
+    const userLedger = ledgerRows.map(mapFinanceLedgerRow);
+
+    const ffpStubWorld: WorldSnapshot = {
+      seed: meta.seed,
+      seasonYear: meta.season_year,
+      currentDate: meta.current_date,
+      nations: nationRow ? [mapNationRow(nationRow)] : [],
+      leagues: league ? [league] : [],
+      clubs: [club],
+      players: [...userSquad, ...loanedOutPlayers],
+      staff: userStaff,
+      tactics: {},
+      fixtures: [],
+      inbox: [],
+      activeLoans: userLoans,
+      financeLedger: userLedger,
+    };
+    const ffpStatus = computeFfpStatus(ffpStubWorld, club.id);
+
+    const managerState =
+      meta.manager_state_json !== null
+        ? (JSON.parse(meta.manager_state_json) as ManagerPerformanceState)
+        : createDefaultManagerState();
+
+    const expRow = sqlite
+      .prepare(
+        `SELECT id, club_id, season_year, competition_id, expectation_type,
+                target_value, target_max_position, importance, board_confidence,
+                status, updated_at
+         FROM board_expectations WHERE club_id = ? AND season_year = ? LIMIT 1`,
+      )
+      .get(club.id, meta.season_year) as BoardExpectationRowRecord | undefined;
+    const expectation = expRow ? mapBoardExpectationRow(expRow) : null;
+
+    const managerPerformance: ManagerPerformanceSummary = {
+      ...managerState,
+      boardConfidence: club.boardConfidence ?? 70,
+      boardTarget: expectation?.targetValue ?? 'Mid-Table Finish',
+      boardTargetMaxPosition: expectation?.targetMaxPosition ?? null,
+      expectationStatus: expectation?.status ?? 'ON_TRACK',
+      currentLeaguePosition: standingSummary?.position ?? null,
+    };
+
+    let availableTakeoverClubs: Club[] = [];
+    if (managerState.status === 'SACKED') {
+      const allPlayableRows = sqlite
+        .prepare(
+          `SELECT id, slot_key, name, short_name, nation_id, league_id, is_outer_world,
+                  primary_color, secondary_color, reputation, stadium_name, stadium_capacity,
+                  balance_usd, transfer_budget_usd, wage_budget_weekly_usd,
+                  facilities_json, staff_summary_json, tactical_cohesion,
+                  rival_club_ids_json, board_confidence
+           FROM clubs WHERE is_outer_world = 0 ORDER BY sort_order ASC`,
+        )
+        .all() as ClubRowRecord[];
+      availableTakeoverClubs = findAvailableTakeoverClubs(
+        { ...ffpStubWorld, clubs: allPlayableRows.map(mapClubRow) },
+        club.id,
+      );
+    }
+
     return {
       saveId: safeSaveId,
       managerName: meta.manager_name,
@@ -321,6 +488,11 @@ export function getDashboardData(
         suspended,
       },
       tactic,
+      transferWindow,
+      activeTransferAlertsCount,
+      ffpStatus,
+      managerPerformance,
+      availableTakeoverClubs,
     };
   } finally {
     saveDb.close();
@@ -686,7 +858,8 @@ export function getInboxData(
     const rows = saveDb.sqlite
       .prepare(
         `SELECT id, date, category, subject, body, sender, read,
-                mandatory_action, related_fixture_id, related_club_id, related_player_id
+                mandatory_action, related_fixture_id, related_club_id, related_player_id,
+                related_offer_id
          FROM inbox_messages ORDER BY date DESC, sort_order ASC`,
       )
       .all() as InboxRowRecord[];
@@ -734,7 +907,8 @@ export function markInboxMessageRead(
     const row = sqlite
       .prepare(
         `SELECT id, date, category, subject, body, sender, read,
-                mandatory_action, related_fixture_id, related_club_id, related_player_id
+                mandatory_action, related_fixture_id, related_club_id, related_player_id,
+                related_offer_id
          FROM inbox_messages WHERE id = ?`,
       )
       .get(msgId) as InboxRowRecord | undefined;

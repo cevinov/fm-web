@@ -309,9 +309,9 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       expect(cont.json().currentDate).not.toBe(dash.json().currentDate);
       expect(cont.json().daysAdvanced).toBeGreaterThan(0);
 
-      // Advance until hitting USER_MATCH
+      // Advance until hitting USER_MATCH (46 days from July 1 to Aug 16 = ~7 continue calls)
       let hitMatch = cont.json().stopReason === 'USER_MATCH';
-      for (let step = 0; step < 5 && !hitMatch; step++) {
+      for (let step = 0; step < 10 && !hitMatch; step++) {
         const nextCont = await app.inject({
           method: 'POST',
           url: `/api/saves/${saveId}/continue`,
@@ -551,7 +551,7 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       });
       expect(contComplete.statusCode).toBe(200);
       expect(contComplete.json().seasonYear).toBe(2026);
-      expect(contComplete.json().currentDate).toBe('2026-08-01');
+      expect(contComplete.json().currentDate).toBe('2026-07-01');
       expect(contComplete.json().rolledOver).toBe(true);
 
       // Verify save db check via direct SQLite read
@@ -562,7 +562,7 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
       };
       db.close();
       expect(row.season_year).toBe(2026);
-      expect(row.current_date).toBe('2026-08-01');
+      expect(row.current_date).toBe('2026-07-01');
     } finally {
       await app.close();
     }
