@@ -308,6 +308,19 @@ export type {
 } from './scouting/scouting.js';
 
 export {
+  DEFAULT_CLUB_TRAINING_PLAN,
+  getOrDefaultClubTrainingPlan,
+  applyDelegatedTraining,
+  processWeeklyTraining,
+} from './training/training.js';
+
+export {
+  computeClubRecoveryMultiplier,
+  assessPlayerInjuryRisk,
+  applyMedicalAction,
+} from './medical/medical.js';
+
+export {
   tickAiTransferMarket,
   generateOffersForListedPlayer,
   checkShortlistAndExpiryAlerts,
