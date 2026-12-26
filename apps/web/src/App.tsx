@@ -4,8 +4,10 @@ import { StatusBanner } from './components/common/StatusBanner.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { ContractNegotiationModal } from './components/transfers/ContractNegotiationModal.js';
 import { TransferNegotiationModal } from './components/transfers/TransferNegotiationModal.js';
+import { SackedModal } from './components/manager/SackedModal.js';
 import { CompetitionsPage } from './pages/CompetitionsPage.js';
 import { DataGuidePage } from './pages/DataGuidePage.js';
+import { FinancesPage } from './pages/FinancesPage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MatchDayPage } from './pages/MatchDayPage.js';
@@ -15,7 +17,6 @@ import { SquadPage } from './pages/SquadPage.js';
 import { TacticsPage } from './pages/TacticsPage.js';
 import { TransfersPage } from './pages/TransfersPage.js';
 import { useGameStore } from './store/gameStore.js';
-import { formatUsd } from './utils/format.js';
 
 /**
  * Root FM-Web SPA router coordinating authentication gate, Save/Pack Manager,
@@ -155,49 +156,7 @@ export function App() {
 
       {activeTab === 'transfers' ? <TransfersPage /> : null}
 
-      {activeTab === 'finances' ? (
-        <section className="fm-panel rounded-lg p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#243045] pb-3">
-            <div>
-              <h1 className="text-base font-bold uppercase tracking-wider text-white">
-                Club Finances &amp; Board Confidence
-              </h1>
-              <p className="text-xs text-slate-400">
-                USD club balance, budget allocation, FFP compliance, and manager performance.
-              </p>
-            </div>
-            {dashboard?.ffpStatus ? (
-              <span className="rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-300">
-                FFP: {dashboard.ffpStatus.status.replace(/_/g, ' ')}
-              </span>
-            ) : null}
-          </div>
-          {dashboard?.club ? (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="rounded border border-[#243045] bg-[#0c111b] p-3">
-                <div className="text-[10px] uppercase text-slate-500">Club Balance</div>
-                <div className="fm-tabular mt-1 text-base font-bold text-white">
-                  {formatUsd(dashboard.club.balanceUsd)}
-                </div>
-              </div>
-              <div className="rounded border border-[#243045] bg-[#0c111b] p-3">
-                <div className="text-[10px] uppercase text-slate-500">Transfer Budget</div>
-                <div className="fm-tabular mt-1 text-base font-bold text-emerald-300">
-                  {formatUsd(dashboard.club.transferBudgetUsd)}
-                </div>
-              </div>
-              <div className="rounded border border-[#243045] bg-[#0c111b] p-3">
-                <div className="text-[10px] uppercase text-slate-500">Board Confidence</div>
-                <div className="fm-tabular mt-1 text-base font-bold text-amber-300">
-                  {dashboard.managerPerformance
-                    ? `Grade ${dashboard.managerPerformance.grade} · ${Math.round(dashboard.managerPerformance.boardConfidence)}%`
-                    : '—'}
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+      {activeTab === 'finances' ? <FinancesPage /> : null}
 
       {activeTab === 'match' ? <MatchDayPage /> : null}
 
@@ -205,6 +164,7 @@ export function App() {
 
       {transferModalTarget ? <TransferNegotiationModal /> : null}
       {contractModalTarget ? <ContractNegotiationModal /> : null}
+      {dashboard?.managerPerformance?.status === 'SACKED' ? <SackedModal /> : null}
     </AppShell>
   );
 }
