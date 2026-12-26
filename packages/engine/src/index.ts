@@ -295,6 +295,19 @@ export {
 export type { StaffContractOfferInput } from './staff/staff-manager.js';
 
 export {
+  getBaselineKnowledgePct,
+  getKnowledgeForPlayer,
+  maskPlayerForClub,
+  advanceScoutingAssignments,
+  applyDelegatedScouting,
+  buildPlayerComparison,
+} from './scouting/scouting.js';
+export type {
+  PlayerComparisonSide,
+  PlayerComparisonResult,
+} from './scouting/scouting.js';
+
+export {
   tickAiTransferMarket,
   generateOffersForListedPlayer,
   checkShortlistAndExpiryAlerts,
