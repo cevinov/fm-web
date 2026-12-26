@@ -249,6 +249,52 @@ export type {
 } from './transfers/executor.js';
 
 export {
+  FREE_AGENT_STAFF_CLUB_ID,
+  COACHING_CATEGORIES,
+  STAFF_ROLE_CAPS,
+} from './types/m3.js';
+export type {
+  CoachingCategory,
+  CoachingWorkload,
+  StaffCoachingAssignment,
+  CoachingMatrixEntry,
+  ClubDelegationSettings,
+  ScoutingTargetType,
+  ScoutingAssignmentStatus,
+  ScoutingAssignment,
+  ScoutingKnowledgeEntry,
+  MaskedAttrRange,
+  MaskedAttrRecord,
+  MaskedPlayerView,
+  TrainingFocus,
+  TrainingIntensity,
+  ClubTrainingPlan,
+  PlayerFocusArea,
+  PlayerTrainingFocus,
+  DevelopmentLogEntry,
+  InjuryRiskLevel,
+  MedicalActionType,
+  PlayerInjuryRiskReport,
+  SquadTier,
+  U21Fixture,
+  YouthIntakeStatus,
+  YouthIntakeCandidate,
+} from './types/m3.js';
+
+export {
+  createDefaultClubDelegation,
+  recomputeClubStaffSummary,
+  isCoachAssignableRole,
+  getDefaultCoachingAssignments,
+  computeCoachingMatrix,
+  generateStaffMarketPool,
+  hireStaffFromMarket,
+  renewStaffContract,
+  releaseStaffMember,
+} from './staff/staff-manager.js';
+export type { StaffContractOfferInput } from './staff/staff-manager.js';
+
+export {
   tickAiTransferMarket,
   generateOffersForListedPlayer,
   checkShortlistAndExpiryAlerts,

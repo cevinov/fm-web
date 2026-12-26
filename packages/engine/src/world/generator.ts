@@ -26,6 +26,15 @@ import {
   type BoardExpectation,
   type ManagerPerformanceState,
 } from '../types/transfers.js';
+import type {
+  ClubDelegationSettings,
+  StaffCoachingAssignment,
+} from '../types/m3.js';
+import {
+  createDefaultClubDelegation,
+  generateStaffMarketPool,
+  getDefaultCoachingAssignments,
+} from '../staff/staff-manager.js';
 import { OUTER_WORLD_CLUBS, TOP_FIVE_PYRAMIDS } from './pyramids.js';
 import { scheduleLeagueFixtures } from './scheduler.js';
 
@@ -1190,6 +1199,18 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
   const freeAgents = generateFreeAgentPool(seasonStartYear, rootRng.fork(900_001), 40);
   players.push(...freeAgents);
 
+  const staffMarket = generateStaffMarketPool(seasonStartYear, rootRng.fork(910_001), 60);
+  staff.push(...staffMarket);
+
+  const staffCoachingAssignments: StaffCoachingAssignment[] = [];
+  const clubDelegation: ClubDelegationSettings[] = [];
+  for (const club of clubs) {
+    if (club.isOuterWorld) continue;
+    const clubStaff = staff.filter((s) => s.clubId === club.id);
+    staffCoachingAssignments.push(...getDefaultCoachingAssignments(club.id, clubStaff));
+    clubDelegation.push(createDefaultClubDelegation(club.id));
+  }
+
   const boardExpectations = createInitialBoardExpectations(leagues, clubs, seasonStartYear);
   const managerState = createDefaultManagerState();
 
@@ -1218,5 +1239,15 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
     financeLedger: [],
     managerState,
     boardExpectations,
+    revealAttributes: false,
+    scoutingAssignments: [],
+    scoutingKnowledge: [],
+    trainingPlans: [],
+    playerTrainingFocus: [],
+    developmentLog: [],
+    u21Fixtures: [],
+    youthIntakes: [],
+    staffCoachingAssignments,
+    clubDelegation,
   };
 }
