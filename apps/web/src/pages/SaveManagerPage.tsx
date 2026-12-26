@@ -59,6 +59,7 @@ export function SaveManagerPage() {
   const [managerName, setManagerName] = useState<string>(auth.username || 'Manager');
   const [saveName, setSaveName] = useState<string>('');
   const [saveNameDirty, setSaveNameDirty] = useState(false);
+  const [revealAttributes, setRevealAttributes] = useState(false);
   const [creatingSave, setCreatingSave] = useState(false);
 
   useEffect(() => {
@@ -145,6 +146,7 @@ export function SaveManagerPage() {
         clubSlotKey: selectedClub.slotKey,
         packId: selectedPackId,
         seasonYear: worldPreview?.seasonYear,
+        ...(revealAttributes ? { revealAttributes: true } : {}),
       });
     } finally {
       setCreatingSave(false);
@@ -595,6 +597,15 @@ export function SaveManagerPage() {
                       </button>
                     </div>
                   </div>
+                  <label className="mt-2.5 inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={revealAttributes}
+                      onChange={(e) => setRevealAttributes(e.target.checked)}
+                      className="rounded border-[#2b3952] bg-[#111621] text-emerald-500 focus:ring-emerald-500"
+                    />
+                    <span>Reveal All Attributes (Disable Scouting Fog-of-War)</span>
+                  </label>
                 </div>
               ) : null}
             </div>

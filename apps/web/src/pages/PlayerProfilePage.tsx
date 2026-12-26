@@ -20,6 +20,7 @@ import {
   ArrowLeftRight,
   Award,
   Briefcase,
+  Binoculars,
   CheckCircle2,
   FileSignature,
   Megaphone,
@@ -28,6 +29,7 @@ import {
   Star,
   TrendingUp,
 } from 'lucide-react';
+import { apiClient, type ApiPlayerProfile } from '../api/client.js';
 import { ClubBadge } from '../components/common/ClubBadge.js';
 import { useGameStore } from '../store/gameStore.js';
 import { formatUsd, formatWeeklyWageUsd, getAttrTierClass } from '../utils/format.js';
@@ -48,7 +50,7 @@ import {
 } from '../utils/playerStyles.js';
 
 export interface PlayerProfilePageProps {
-  player: Player;
+  player: ApiPlayerProfile;
   club?: Club | null;
   onBack?: () => void;
 }
@@ -92,7 +94,7 @@ interface AttributeTableCardProps {
   title: string;
   subtitle: string;
   category: AttributeRef['category'];
-  rows: ReadonlyArray<{ key: string; label: string; value: number }>;
+  rows: ReadonlyArray<{ key: string; label: string; value: number | null; rangeLabel?: string }>;
   keySet: Set<string>;
   secondarySet: Set<string>;
   compactGrid?: boolean;
@@ -166,9 +168,11 @@ function AttributeTableCard({
               </div>
               <span
                 data-testid={`attr-${category}-${row.key}`}
-                className={`fm-tabular inline-flex min-w-7 items-center justify-center rounded px-1.5 py-0.5 text-xs font-bold ${getAttrTierClass(row.value)}`}
+                className={`fm-tabular inline-flex min-w-7 items-center justify-center rounded px-1.5 py-0.5 text-xs font-bold ${
+                  row.value !== null ? getAttrTierClass(row.value) : 'bg-[#1a2233] text-slate-300 border border-[#2c3b55]'
+                }`}
               >
-                {row.value}
+                {row.value !== null ? row.value : (row.rangeLabel ?? '?')}
               </span>
             </div>
           );
@@ -280,10 +284,34 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
   };
 
   const roleDef = selectedRole === 'NONE' ? null : ROLE_DEFINITIONS[selectedRole];
+  const isMasked = Boolean(player.scouting?.isMasked);
+  const scoutingInfo = player.scouting;
+  const setActiveTab = useGameStore((s) => s.setActiveTab);
+
   const roleSuitability = useMemo(() => {
-    if (!roleDef) return null;
+    if (!roleDef || isMasked || !player.technical) return null;
     return computeRoleSuitability(player, roleDef.id);
-  }, [player, roleDef]);
+  }, [player, roleDef, isMasked]);
+
+  const handleAssignScout = async () => {
+    if (!activeSaveId) return;
+    try {
+      const hub = await apiClient.getScoutingHub(activeSaveId);
+      const scout = hub.scouts[0];
+      if (!scout) {
+        setActiveTab('scouting');
+        return;
+      }
+      await apiClient.createScoutingAssignment(activeSaveId, {
+        scoutStaffId: scout.id,
+        targetType: 'PLAYER',
+        targetId: player.id,
+      });
+      setActiveTab('scouting');
+    } catch {
+      setActiveTab('scouting');
+    }
+  };
 
   const keySet = useMemo(
     () => (roleDef ? makeHighlightLookup(roleDef.keyAttributes) : new Set<string>()),
@@ -297,25 +325,39 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
   const isGk = player.primaryPosition === 'GK';
   const moraleInfo = getMoraleInfo(player.morale);
 
+  const formatMaskedCell = (
+    group: 'technical' | 'mental' | 'physical' | 'goalkeeping',
+    key: string,
+    rawVal: number | undefined,
+  ): { value: number | null; rangeLabel?: string } => {
+    if (isMasked && scoutingInfo) {
+      const rng = (scoutingInfo[group] as unknown as Record<string, { min: number; max: number; exact: number | null }>)[key];
+      if (rng) {
+        return { value: rng.exact, rangeLabel: `${rng.min}-${rng.max}` };
+      }
+    }
+    return { value: rawVal ?? 0 };
+  };
+
   const technicalRows = TECHNICAL_ATTR_META.map((m) => ({
     key: m.key,
     label: m.label,
-    value: player.technical[m.key],
+    ...formatMaskedCell('technical', m.key, player.technical?.[m.key]),
   }));
   const mentalRows = MENTAL_ATTR_META.map((m) => ({
     key: m.key,
     label: m.label,
-    value: player.mental[m.key],
+    ...formatMaskedCell('mental', m.key, player.mental?.[m.key]),
   }));
   const physicalRows = PHYSICAL_ATTR_META.map((m) => ({
     key: m.key,
     label: m.label,
-    value: player.physical[m.key],
+    ...formatMaskedCell('physical', m.key, player.physical?.[m.key]),
   }));
   const gkRows = GK_ATTR_META.map((m) => ({
     key: m.key,
     label: m.label,
-    value: player.goalkeeping[m.key],
+    ...formatMaskedCell('goalkeeping', m.key, player.goalkeeping?.[m.key]),
   }));
 
   const competentPositions = useMemo(() => {
@@ -415,6 +457,23 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
 
           {/* Availability & Role Highlight Selector */}
           <div className="flex flex-wrap items-center gap-2.5">
+            {scoutingInfo && !isOwnPermanentPlayer && !isLoanIn ? (
+              <div className="flex items-center gap-2 rounded-md border border-[#2c3b55] bg-[#0c111b] px-2.5 py-1.5 text-xs">
+                <Binoculars className="h-3.5 w-3.5 text-sky-400" />
+                <span className="fm-tabular font-semibold text-slate-200">
+                  Knowledge {scoutingInfo.knowledgePct}%
+                </span>
+                {isMasked ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleAssignScout()}
+                    className="rounded bg-sky-600/80 px-2 py-0.5 text-[10px] font-bold uppercase text-white hover:bg-sky-500"
+                  >
+                    Assign Scout
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {player.injuryDaysRemaining > 0 ? (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/50 bg-rose-950/60 px-3 py-1.5 text-xs font-semibold text-rose-200">
                 <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
@@ -855,7 +914,11 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
         {/* Right: All 46 Visible 1-20 Attributes */}
         <div className="xl:col-span-8 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
-            <span>All 46 Visible Attributes (1–20 Scale)</span>
+            <span>
+              {isMasked
+                ? `Scouted Attribute Ranges (Knowledge ${scoutingInfo?.knowledgePct ?? 0}%)`
+                : 'All 46 Visible Attributes (1–20 Scale)'}
+            </span>
             <div className="flex flex-wrap items-center gap-2">
               <span className="fm-tabular rounded px-1.5 py-0.5 font-bold fm-attr-low">1–5</span>
               <span className="fm-tabular rounded px-1.5 py-0.5 font-bold fm-attr-mid">6–10</span>
@@ -863,6 +926,21 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
               <span className="fm-tabular rounded px-1.5 py-0.5 font-bold fm-attr-elite">16–20</span>
             </div>
           </div>
+
+          {scoutingInfo && scoutingInfo.isFullyScouted && (scoutingInfo.pros.length > 0 || scoutingInfo.cons.length > 0) ? (
+            <div className="fm-panel rounded-lg p-3 flex flex-wrap gap-2 text-[11px]">
+              {scoutingInfo.pros.map((pro) => (
+                <span key={pro} className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
+                  + {pro}
+                </span>
+              ))}
+              {scoutingInfo.cons.map((con) => (
+                <span key={con} className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">
+                  − {con}
+                </span>
+              ))}
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
             {isGk ? (

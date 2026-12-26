@@ -3,13 +3,21 @@ import type Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import {
   FREE_AGENT_CLUB_ID,
+  FREE_AGENT_STAFF_CLUB_ID,
+  createDefaultClubDelegation,
   createDefaultManagerState,
   createInitialBoardExpectations,
   createRng,
   generateFreeAgentPool,
+  generateStaffMarketPool,
+  generateU21FixturesForLeague,
+  getDefaultCoachingAssignments,
   type ActiveLoan,
   type BoardExpectation,
+  type ClubDelegationSettings,
+  type ClubTrainingPlan,
   type ContractNegotiation,
+  type DevelopmentLogEntry,
   type FinanceLedgerEntry,
   type Fixture,
   type InboxMessage,
@@ -20,20 +28,28 @@ import {
   type Nation,
   type PendingTransfer,
   type Player,
+  type PlayerTrainingFocus,
+  type ScoutingAssignment,
+  type ScoutingKnowledgeEntry,
   type SeasonSummary,
   type ShortlistEntry,
+  type StaffCoachingAssignment,
   type StaffProfile,
   type Tactic,
   type TransferClause,
   type TransferHistoryEntry,
   type TransferOffer,
+  type U21Fixture,
   type WorldSnapshot,
+  type YouthIntakeCandidate,
 } from '@fm-web/engine';
 import {
   mapActiveLoanRow,
   mapBoardExpectationRow,
+  mapClubDelegationRow,
   mapClubRow,
   mapContractNegotiationRow,
+  mapDevelopmentLogRow,
   mapFinanceLedgerRow,
   mapFixtureRow,
   mapInboxRow,
@@ -42,18 +58,27 @@ import {
   mapNationRow,
   mapPendingTransferRow,
   mapPlayerRow,
+  mapPlayerTrainingFocusRow,
+  mapScoutingAssignmentRow,
+  mapScoutingKnowledgeRow,
   mapShortlistRow,
+  mapStaffCoachingAssignmentRow,
   mapStaffRow,
   mapTacticRow,
+  mapTrainingPlanRow,
   mapTransferClauseRow,
   mapTransferHistoryRow,
   mapTransferOfferRow,
+  mapU21FixtureRow,
+  mapYouthIntakeRow,
   serializePlayerAttributes,
   serializePlayerExtras,
   type ActiveLoanRowRecord,
   type BoardExpectationRowRecord,
+  type ClubDelegationRowRecord,
   type ClubRowRecord,
   type ContractNegotiationRowRecord,
+  type DevelopmentLogRowRecord,
   type FinanceLedgerRowRecord,
   type FixtureRowRecord,
   type InboxRowRecord,
@@ -62,12 +87,19 @@ import {
   type NationRowRecord,
   type PendingTransferRowRecord,
   type PlayerRowRecord,
+  type PlayerTrainingFocusRowRecord,
+  type ScoutingAssignmentRowRecord,
+  type ScoutingKnowledgeRowRecord,
   type ShortlistRowRecord,
+  type StaffCoachingAssignmentRowRecord,
   type StaffRowRecord,
   type TacticRowRecord,
+  type TrainingPlanRowRecord,
   type TransferClauseRowRecord,
   type TransferHistoryRowRecord,
   type TransferOfferRowRecord,
+  type U21FixtureRowRecord,
+  type YouthIntakeRowRecord,
 } from './save-mappers.js';
 import {
   getCheckpointsDir,
@@ -94,10 +126,93 @@ export interface SaveMetaState {
   managerName: string;
   seasonHistory?: SeasonSummary[];
   managerState?: ManagerPerformanceState;
+  revealAttributes: boolean;
   updatedAt: number;
 }
 
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
+
+const MILESTONE_3_TABLES_DDL = `
+CREATE TABLE IF NOT EXISTS scouting_knowledge (
+  club_id TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  knowledge_pct INTEGER NOT NULL DEFAULT 0,
+  updated_date TEXT NOT NULL,
+  PRIMARY KEY (club_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS idx_scouting_knowledge_club_id ON scouting_knowledge(club_id);
+
+CREATE TABLE IF NOT EXISTS training_plans (
+  club_id TEXT PRIMARY KEY,
+  focus TEXT NOT NULL,
+  intensity TEXT NOT NULL,
+  updated_date TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS player_training_focus (
+  player_id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  focus_area TEXT NOT NULL,
+  target_position TEXT,
+  updated_date TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_player_training_focus_club_id ON player_training_focus(club_id);
+
+CREATE TABLE IF NOT EXISTS development_log (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  season_year INTEGER NOT NULL,
+  attribute_key TEXT NOT NULL,
+  old_value INTEGER NOT NULL,
+  new_value INTEGER NOT NULL,
+  delta INTEGER NOT NULL,
+  reason TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dev_log_club_id ON development_log(club_id);
+CREATE INDEX IF NOT EXISTS idx_dev_log_player_id ON development_log(player_id);
+
+CREATE TABLE IF NOT EXISTS u21_fixtures (
+  id TEXT PRIMARY KEY,
+  league_id TEXT NOT NULL,
+  season_year INTEGER NOT NULL,
+  round INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  home_club_id TEXT NOT NULL,
+  away_club_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  home_goals INTEGER,
+  away_goals INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_u21_fixtures_league_id ON u21_fixtures(league_id);
+CREATE INDEX IF NOT EXISTS idx_u21_fixtures_date ON u21_fixtures(date);
+
+CREATE TABLE IF NOT EXISTS youth_intakes (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  season_year INTEGER NOT NULL,
+  intake_date TEXT NOT NULL,
+  player_json TEXT NOT NULL,
+  status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_youth_intakes_club_id ON youth_intakes(club_id);
+
+CREATE TABLE IF NOT EXISTS staff_coaching_assignments (
+  club_id TEXT NOT NULL,
+  staff_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  PRIMARY KEY (club_id, staff_id, category)
+);
+CREATE INDEX IF NOT EXISTS idx_staff_coaching_club_id ON staff_coaching_assignments(club_id);
+
+CREATE TABLE IF NOT EXISTS club_delegation (
+  club_id TEXT PRIMARY KEY,
+  delegate_training INTEGER NOT NULL DEFAULT 0,
+  delegate_scouting INTEGER NOT NULL DEFAULT 0,
+  delegate_u21 INTEGER NOT NULL DEFAULT 1
+);
+`;
 
 const MILESTONE_2_TABLES_DDL = `
 CREATE TABLE IF NOT EXISTS contract_negotiations (
@@ -484,6 +599,7 @@ CREATE TABLE IF NOT EXISTS board_expectations (
 );
 CREATE INDEX IF NOT EXISTS idx_board_expectations_club_id ON board_expectations(club_id);
 ${MILESTONE_2_TABLES_DDL}
+${MILESTONE_3_TABLES_DDL}
 `;
 
 const activeHandles = new Map<string, Set<Database.Database>>();
@@ -587,6 +703,32 @@ export function ensureMilestone2Schema(sqlite: Database.Database): void {
   const metaRow = sqlite
     .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
     .get() as { schema_version: number } | undefined;
+  if (metaRow && metaRow.schema_version < 2) {
+    sqlite
+      .prepare('UPDATE meta_state SET schema_version = 2 WHERE id = 1 AND schema_version < 2')
+      .run();
+  }
+}
+
+/**
+ * Idempotently migrates an existing Milestone 1/2 save database to Milestone 3 schema (v3).
+ * Safe to invoke on every `openSaveDb` call.
+ */
+export function ensureMilestone3Schema(sqlite: Database.Database): void {
+  sqlite.exec(MILESTONE_3_TABLES_DDL);
+
+  ensureColumnsExist(sqlite, 'meta_state', [
+    { name: 'reveal_attributes', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ]);
+
+  ensureColumnsExist(sqlite, 'scouting_assignments', [
+    { name: 'focus_position', definition: 'TEXT' },
+    { name: 'focus_max_age', definition: 'INTEGER' },
+  ]);
+
+  const metaRow = sqlite
+    .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
+    .get() as { schema_version: number } | undefined;
   if (metaRow && metaRow.schema_version < CURRENT_SCHEMA_VERSION) {
     sqlite
       .prepare('UPDATE meta_state SET schema_version = ? WHERE id = 1 AND schema_version < ?')
@@ -605,6 +747,7 @@ export function openSaveDb(dataDir: string, saveId: string): SaveDb {
   const sqlite = openConfiguredSqlite(dbPath, { fileMustExist: true });
   trackHandle(dbPath, sqlite);
   ensureMilestone2Schema(sqlite);
+  ensureMilestone3Schema(sqlite);
   const db = drizzle(sqlite, { schema: saveSchema });
 
   return {
@@ -702,6 +845,15 @@ function insertBoardExpectationRows(
 function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot): void {
   // Delete in child-to-parent order to satisfy foreign keys
   sqlite.exec(`
+    DELETE FROM club_delegation;
+    DELETE FROM staff_coaching_assignments;
+    DELETE FROM youth_intakes;
+    DELETE FROM u21_fixtures;
+    DELETE FROM development_log;
+    DELETE FROM player_training_focus;
+    DELETE FROM training_plans;
+    DELETE FROM scouting_knowledge;
+    DELETE FROM scouting_assignments;
     DELETE FROM finance_ledger;
     DELETE FROM shortlist;
     DELETE FROM transfer_history;
@@ -1110,6 +1262,137 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
   }
 
   insertBoardExpectationRows(sqlite, snapshot.boardExpectations ?? []);
+
+  const insertScoutAssign = sqlite.prepare(`
+    INSERT INTO scouting_assignments (
+      id, club_id, scout_staff_id, target_type, target_id, focus_position, focus_max_age,
+      knowledge_pct, report_json, status, started_date, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const sa of snapshot.scoutingAssignments ?? []) {
+    insertScoutAssign.run(
+      sa.id,
+      sa.clubId,
+      sa.scoutStaffId,
+      sa.targetType,
+      sa.targetId,
+      sa.focusPosition ?? null,
+      sa.focusMaxAge ?? null,
+      sa.knowledgePct,
+      sa.reportJson ?? null,
+      sa.status,
+      sa.startedDate,
+      sa.updatedAt ?? 0,
+    );
+  }
+
+  const insertKnowledge = sqlite.prepare(`
+    INSERT INTO scouting_knowledge (club_id, player_id, knowledge_pct, updated_date)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const k of snapshot.scoutingKnowledge ?? []) {
+    insertKnowledge.run(k.clubId, k.playerId, k.knowledgePct, k.updatedDate);
+  }
+
+  const insertTrainPlan = sqlite.prepare(`
+    INSERT INTO training_plans (club_id, focus, intensity, updated_date)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const tp of snapshot.trainingPlans ?? []) {
+    insertTrainPlan.run(tp.clubId, tp.focus, tp.intensity, tp.updatedDate);
+  }
+
+  const insertPlayerFocus = sqlite.prepare(`
+    INSERT INTO player_training_focus (player_id, club_id, focus_area, target_position, updated_date)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const pf of snapshot.playerTrainingFocus ?? []) {
+    insertPlayerFocus.run(
+      pf.playerId,
+      pf.clubId,
+      pf.focusArea,
+      pf.targetPosition ?? null,
+      pf.updatedDate,
+    );
+  }
+
+  const insertDevLog = sqlite.prepare(`
+    INSERT INTO development_log (
+      id, club_id, player_id, date, season_year, attribute_key,
+      old_value, new_value, delta, reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const d of snapshot.developmentLog ?? []) {
+    insertDevLog.run(
+      d.id,
+      d.clubId,
+      d.playerId,
+      d.date,
+      d.seasonYear,
+      d.attributeKey,
+      d.oldValue,
+      d.newValue,
+      d.delta,
+      d.reason,
+    );
+  }
+
+  const insertU21 = sqlite.prepare(`
+    INSERT INTO u21_fixtures (
+      id, league_id, season_year, round, date, home_club_id, away_club_id,
+      status, home_goals, away_goals
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const fx of snapshot.u21Fixtures ?? []) {
+    insertU21.run(
+      fx.id,
+      fx.leagueId,
+      fx.seasonYear,
+      fx.round,
+      fx.date,
+      fx.homeClubId,
+      fx.awayClubId,
+      fx.status,
+      fx.homeGoals,
+      fx.awayGoals,
+    );
+  }
+
+  const insertIntake = sqlite.prepare(`
+    INSERT INTO youth_intakes (id, club_id, season_year, intake_date, player_json, status)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  for (const y of snapshot.youthIntakes ?? []) {
+    insertIntake.run(
+      y.id,
+      y.clubId,
+      y.seasonYear,
+      y.intakeDate,
+      JSON.stringify(y.player),
+      y.status,
+    );
+  }
+
+  const insertCoachAssign = sqlite.prepare(`
+    INSERT OR IGNORE INTO staff_coaching_assignments (club_id, staff_id, category)
+    VALUES (?, ?, ?)
+  `);
+  for (const a of snapshot.staffCoachingAssignments ?? []) {
+    insertCoachAssign.run(a.clubId, a.staffId, a.category);
+  }
+
+  const insertDelegation = sqlite.prepare(`
+    INSERT INTO club_delegation (club_id, delegate_training, delegate_scouting, delegate_u21)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const d of snapshot.clubDelegation ?? []) {
+    insertDelegation.run(
+      d.clubId,
+      d.delegateTraining ? 1 : 0,
+      d.delegateScouting ? 1 : 0,
+      d.delegateU21 ? 1 : 0,
+    );
+  }
 }
 
 /**
@@ -1130,14 +1413,16 @@ export function createSaveDb(
   const sqlite = openConfiguredSqlite(dbPath);
   try {
     sqlite.exec(SAVE_DDL);
+    ensureMilestone3Schema(sqlite);
     const now = Date.now();
     const tx = sqlite.transaction(() => {
       sqlite
         .prepare(
           `INSERT INTO meta_state (
             id, schema_version, seed, season_year, "current_date",
-            user_club_id, manager_name, season_history_json, manager_state_json, updated_at
-          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            user_club_id, manager_name, season_history_json, manager_state_json,
+            reveal_attributes, updated_at
+          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           CURRENT_SCHEMA_VERSION,
@@ -1148,6 +1433,7 @@ export function createSaveDb(
           managerName,
           snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
           snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
+          snapshot.revealAttributes ? 1 : 0,
           now,
         );
       writeWorldEntities(sqlite, snapshot);
@@ -1169,7 +1455,7 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
     const row = saveDb.sqlite
       .prepare(
         `SELECT schema_version, seed, season_year, "current_date", user_club_id, manager_name,
-                season_history_json, manager_state_json, updated_at
+                season_history_json, manager_state_json, reveal_attributes, updated_at
          FROM meta_state WHERE id = 1`,
       )
       .get() as
@@ -1182,6 +1468,7 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
           manager_name: string;
           season_history_json: string | null;
           manager_state_json: string | null;
+          reveal_attributes: number;
           updated_at: number;
         }
       | undefined;
@@ -1203,6 +1490,7 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
       ...(row.manager_state_json !== null
         ? { managerState: JSON.parse(row.manager_state_json) as ManagerPerformanceState }
         : {}),
+      revealAttributes: row.reveal_attributes === 1,
       updatedAt: row.updated_at,
     };
   } finally {
@@ -1222,7 +1510,7 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
     const readTx = sqlite.transaction((): WorldSnapshot => {
       const metaRow = sqlite
         .prepare(
-          `SELECT seed, season_year, "current_date", season_history_json, manager_state_json
+          `SELECT seed, season_year, "current_date", season_history_json, manager_state_json, reveal_attributes
            FROM meta_state WHERE id = 1`,
         )
         .get() as
@@ -1232,6 +1520,7 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
             current_date: string;
             season_history_json: string | null;
             manager_state_json: string | null;
+            reveal_attributes: number;
           }
         | undefined;
 
@@ -1455,6 +1744,162 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
           .run(JSON.stringify(managerState));
       }
 
+      const scoutingAssignments: ScoutingAssignment[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, scout_staff_id, target_type, target_id, focus_position, focus_max_age,
+                    knowledge_pct, report_json, status, started_date, updated_at
+             FROM scouting_assignments ORDER BY rowid ASC`,
+          )
+          .all() as ScoutingAssignmentRowRecord[]
+      ).map(mapScoutingAssignmentRow);
+
+      const scoutingKnowledge: ScoutingKnowledgeEntry[] = (
+        sqlite
+          .prepare('SELECT club_id, player_id, knowledge_pct, updated_date FROM scouting_knowledge')
+          .all() as ScoutingKnowledgeRowRecord[]
+      ).map(mapScoutingKnowledgeRow);
+
+      const trainingPlans: ClubTrainingPlan[] = (
+        sqlite
+          .prepare('SELECT club_id, focus, intensity, updated_date FROM training_plans')
+          .all() as TrainingPlanRowRecord[]
+      ).map(mapTrainingPlanRow);
+
+      const playerTrainingFocus: PlayerTrainingFocus[] = (
+        sqlite
+          .prepare('SELECT player_id, club_id, focus_area, target_position, updated_date FROM player_training_focus')
+          .all() as PlayerTrainingFocusRowRecord[]
+      ).map(mapPlayerTrainingFocusRow);
+
+      const developmentLog: DevelopmentLogEntry[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, player_id, date, season_year, attribute_key,
+                    old_value, new_value, delta, reason
+             FROM development_log ORDER BY rowid ASC`,
+          )
+          .all() as DevelopmentLogRowRecord[]
+      ).map(mapDevelopmentLogRow);
+
+      let u21Fixtures: U21Fixture[] = (
+        sqlite
+          .prepare(
+            `SELECT id, league_id, season_year, round, date, home_club_id, away_club_id,
+                    status, home_goals, away_goals
+             FROM u21_fixtures ORDER BY rowid ASC`,
+          )
+          .all() as U21FixtureRowRecord[]
+      ).map(mapU21FixtureRow);
+
+      const youthIntakes: YouthIntakeCandidate[] = (
+        sqlite
+          .prepare('SELECT id, club_id, season_year, intake_date, player_json, status FROM youth_intakes ORDER BY rowid ASC')
+          .all() as YouthIntakeRowRecord[]
+      ).map(mapYouthIntakeRow);
+
+      let staffCoachingAssignments: StaffCoachingAssignment[] = (
+        sqlite
+          .prepare('SELECT club_id, staff_id, category FROM staff_coaching_assignments')
+          .all() as StaffCoachingAssignmentRowRecord[]
+      ).map(mapStaffCoachingAssignmentRow);
+
+      let clubDelegation: ClubDelegationSettings[] = (
+        sqlite
+          .prepare('SELECT club_id, delegate_training, delegate_scouting, delegate_u21 FROM club_delegation')
+          .all() as ClubDelegationRowRecord[]
+      ).map(mapClubDelegationRow);
+
+      // One-time idempotent Milestone 2 -> Milestone 3 backfills
+      if (clubs.length > 0 && !staff.some((s) => s.clubId === FREE_AGENT_STAFF_CLUB_ID)) {
+        const existingStaffIds = new Set(staff.map((s) => s.id));
+        const market = generateStaffMarketPool(
+          metaRow.season_year,
+          createRng(metaRow.seed).fork(910_001),
+          60,
+        ).filter((s) => !existingStaffIds.has(s.id));
+        if (market.length > 0) {
+          const ins = sqlite.prepare(`
+            INSERT INTO staff (
+              id, club_id, name, nationality, age, role,
+              attributes_json, wage_weekly_usd, contract_expiry, reputation, sort_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+          market.forEach((s, i) => {
+            ins.run(
+              s.id,
+              s.clubId,
+              s.name,
+              s.nationality,
+              s.age,
+              s.role,
+              JSON.stringify(s.attributes),
+              s.wageWeeklyUsd,
+              s.contractExpiry,
+              s.reputation ?? null,
+              staff.length + i,
+            );
+          });
+          staff.push(...market);
+        }
+      }
+
+      if (clubs.length > 0 && staffCoachingAssignments.length === 0) {
+        const ins = sqlite.prepare(
+          'INSERT OR IGNORE INTO staff_coaching_assignments (club_id, staff_id, category) VALUES (?, ?, ?)',
+        );
+        const generated: StaffCoachingAssignment[] = [];
+        for (const c of clubs) {
+          if (c.isOuterWorld) continue;
+          const defaults = getDefaultCoachingAssignments(
+            c.id,
+            staff.filter((s) => s.clubId === c.id),
+          );
+          for (const a of defaults) {
+            ins.run(a.clubId, a.staffId, a.category);
+            generated.push(a);
+          }
+        }
+        staffCoachingAssignments = generated;
+      }
+
+      if (clubs.length > 0 && clubDelegation.length === 0) {
+        const ins = sqlite.prepare(
+          'INSERT OR IGNORE INTO club_delegation (club_id, delegate_training, delegate_scouting, delegate_u21) VALUES (?, ?, ?, ?)',
+        );
+        const generated: ClubDelegationSettings[] = [];
+        for (const c of clubs) {
+          if (c.isOuterWorld) continue;
+          const def = createDefaultClubDelegation(c.id);
+          ins.run(def.clubId, def.delegateTraining ? 1 : 0, def.delegateScouting ? 1 : 0, def.delegateU21 ? 1 : 0);
+          generated.push(def);
+        }
+        clubDelegation = generated;
+      }
+
+      if (leagues.length > 0 && clubs.length > 0 && u21Fixtures.length === 0) {
+        const rootRng = createRng(metaRow.seed);
+        const ins = sqlite.prepare(`
+          INSERT OR IGNORE INTO u21_fixtures (
+            id, league_id, season_year, round, date, home_club_id, away_club_id,
+            status, home_goals, away_goals
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        const generated: U21Fixture[] = [];
+        let salt = 0;
+        for (const lg of leagues) {
+          const ids = clubs.filter((c) => c.leagueId === lg.id && !c.isOuterWorld).map((c) => c.id);
+          if (ids.length >= 2) {
+            const list = generateU21FixturesForLeague(lg.id, ids, metaRow.season_year, rootRng.fork(930_001 + salt++));
+            for (const fx of list) {
+              ins.run(fx.id, fx.leagueId, fx.seasonYear, fx.round, fx.date, fx.homeClubId, fx.awayClubId, fx.status, fx.homeGoals, fx.awayGoals);
+              generated.push(fx);
+            }
+          }
+        }
+        u21Fixtures = generated;
+      }
+
       return {
         seed: metaRow.seed,
         seasonYear: metaRow.season_year,
@@ -1482,6 +1927,16 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
         financeLedger,
         managerState,
         boardExpectations,
+        revealAttributes: metaRow.reveal_attributes === 1,
+        scoutingAssignments,
+        scoutingKnowledge,
+        trainingPlans,
+        playerTrainingFocus,
+        developmentLog,
+        u21Fixtures,
+        youthIntakes,
+        staffCoachingAssignments,
+        clubDelegation,
       };
     });
 
@@ -1514,7 +1969,8 @@ export function persistWorldChanges(
             .prepare(
               `UPDATE meta_state
                SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
-                   user_club_id = ?, season_history_json = ?, manager_state_json = ?, updated_at = ?
+                   user_club_id = ?, season_history_json = ?, manager_state_json = ?,
+                   reveal_attributes = ?, updated_at = ?
                WHERE id = 1`,
             )
             .run(
@@ -1525,13 +1981,15 @@ export function persistWorldChanges(
               options.userClubId,
               snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
               snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
+              snapshot.revealAttributes ? 1 : 0,
               now,
             )
         : saveDb.sqlite
             .prepare(
               `UPDATE meta_state
                SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
-                   season_history_json = ?, manager_state_json = ?, updated_at = ?
+                   season_history_json = ?, manager_state_json = ?,
+                   reveal_attributes = ?, updated_at = ?
                WHERE id = 1`,
             )
             .run(
@@ -1541,6 +1999,7 @@ export function persistWorldChanges(
               snapshot.currentDate,
               snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
               snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
+              snapshot.revealAttributes ? 1 : 0,
               now,
             );
       if (result.changes === 0) {

@@ -4,12 +4,16 @@ import type {
   BoardExpectation,
   BoardExpectationStatus,
   Club,
+  ClubDelegationSettings,
   ClubFacilities,
   ClubStaffSummary,
+  ClubTrainingPlan,
+  CoachingCategory,
   ContractNegotiation,
   ContractNegotiationStatus,
   ContractNegotiationType,
   ContractTermsProposal,
+  DevelopmentLogEntry,
   FinanceCategory,
   FinanceLedgerEntry,
   Fixture,
@@ -24,6 +28,7 @@ import type {
   PendingTransferLoanTerms,
   Player,
   PlayerCareerStats,
+  PlayerFocusArea,
   PlayerGkAttrs,
   PlayerHiddenAttrs,
   PlayerLoanInfo,
@@ -31,13 +36,22 @@ import type {
   PlayerPhysicalAttrs,
   PlayerSeasonStats,
   PlayerTechnicalAttrs,
+  PlayerTrainingFocus,
   PositionCode,
   PreferredFoot,
+  ScoutingAssignment,
+  ScoutingAssignmentStatus,
+  ScoutingKnowledgeEntry,
+  ScoutingTargetType,
   ShortlistEntry,
+  SquadTier,
   StaffAttributes,
+  StaffCoachingAssignment,
   StaffProfile,
   StaffRole,
   Tactic,
+  TrainingFocus,
+  TrainingIntensity,
   TransferBonusTerms,
   TransferClause,
   TransferHistoryEntry,
@@ -47,6 +61,9 @@ import type {
   TransferOfferStatus,
   TransferOfferType,
   TransferStatus,
+  U21Fixture,
+  YouthIntakeCandidate,
+  YouthIntakeStatus,
 } from '@fm-web/engine';
 
 export interface PlayerExtras {
@@ -65,6 +82,12 @@ export interface PlayerExtras {
   askingPriceUsd?: number | null;
   sellOnClubId?: string | null;
   loanInfo?: PlayerLoanInfo | null;
+  squadTier?: SquadTier;
+  isYouthContract?: boolean;
+  devXp?: number;
+  restDaysRemaining?: number;
+  lightRehab?: boolean;
+  playThroughKnock?: boolean;
 }
 
 export interface PlayerAttrsPayload {
@@ -364,6 +387,12 @@ export function serializePlayerExtras(p: Player): string {
   if (p.askingPriceUsd !== undefined) extras.askingPriceUsd = p.askingPriceUsd;
   if (p.sellOnClubId !== undefined) extras.sellOnClubId = p.sellOnClubId;
   if (p.loanInfo !== undefined) extras.loanInfo = p.loanInfo;
+  if (p.squadTier !== undefined) extras.squadTier = p.squadTier;
+  if (p.isYouthContract !== undefined) extras.isYouthContract = p.isYouthContract;
+  if (p.devXp !== undefined) extras.devXp = p.devXp;
+  if (p.restDaysRemaining !== undefined) extras.restDaysRemaining = p.restDaysRemaining;
+  if (p.lightRehab !== undefined) extras.lightRehab = p.lightRehab;
+  if (p.playThroughKnock !== undefined) extras.playThroughKnock = p.playThroughKnock;
   return JSON.stringify(extras);
 }
 
@@ -710,5 +739,195 @@ export function mapBoardExpectationRow(r: BoardExpectationRowRecord): BoardExpec
     boardConfidence: r.board_confidence,
     status: r.status as BoardExpectationStatus,
     ...(r.updated_at > 0 ? { updatedAt: r.updated_at } : {}),
+  };
+}
+
+export interface ScoutingAssignmentRowRecord {
+  id: string;
+  club_id: string;
+  scout_staff_id: string;
+  target_type: string;
+  target_id: string;
+  focus_position: string | null;
+  focus_max_age: number | null;
+  knowledge_pct: number;
+  report_json: string | null;
+  status: string;
+  started_date: string;
+  updated_at: number;
+}
+
+export interface ScoutingKnowledgeRowRecord {
+  club_id: string;
+  player_id: string;
+  knowledge_pct: number;
+  updated_date: string;
+}
+
+export interface TrainingPlanRowRecord {
+  club_id: string;
+  focus: string;
+  intensity: string;
+  updated_date: string;
+}
+
+export interface PlayerTrainingFocusRowRecord {
+  player_id: string;
+  club_id: string;
+  focus_area: string;
+  target_position: string | null;
+  updated_date: string;
+}
+
+export interface DevelopmentLogRowRecord {
+  id: string;
+  club_id: string;
+  player_id: string;
+  date: string;
+  season_year: number;
+  attribute_key: string;
+  old_value: number;
+  new_value: number;
+  delta: number;
+  reason: string;
+}
+
+export interface U21FixtureRowRecord {
+  id: string;
+  league_id: string;
+  season_year: number;
+  round: number;
+  date: string;
+  home_club_id: string;
+  away_club_id: string;
+  status: string;
+  home_goals: number | null;
+  away_goals: number | null;
+}
+
+export interface YouthIntakeRowRecord {
+  id: string;
+  club_id: string;
+  season_year: number;
+  intake_date: string;
+  player_json: string;
+  status: string;
+}
+
+export interface StaffCoachingAssignmentRowRecord {
+  club_id: string;
+  staff_id: string;
+  category: string;
+}
+
+export interface ClubDelegationRowRecord {
+  club_id: string;
+  delegate_training: number;
+  delegate_scouting: number;
+  delegate_u21: number;
+}
+
+export function mapScoutingAssignmentRow(r: ScoutingAssignmentRowRecord): ScoutingAssignment {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    scoutStaffId: r.scout_staff_id,
+    targetType: r.target_type as ScoutingTargetType,
+    targetId: r.target_id,
+    ...(r.focus_position !== null ? { focusPosition: r.focus_position as PositionCode } : {}),
+    ...(r.focus_max_age !== null ? { focusMaxAge: r.focus_max_age } : {}),
+    knowledgePct: r.knowledge_pct,
+    ...(r.report_json !== null ? { reportJson: r.report_json } : {}),
+    status: r.status as ScoutingAssignmentStatus,
+    startedDate: r.started_date,
+    ...(r.updated_at > 0 ? { updatedAt: r.updated_at } : {}),
+  };
+}
+
+export function mapScoutingKnowledgeRow(r: ScoutingKnowledgeRowRecord): ScoutingKnowledgeEntry {
+  return {
+    clubId: r.club_id,
+    playerId: r.player_id,
+    knowledgePct: r.knowledge_pct,
+    updatedDate: r.updated_date,
+  };
+}
+
+export function mapTrainingPlanRow(r: TrainingPlanRowRecord): ClubTrainingPlan {
+  return {
+    clubId: r.club_id,
+    focus: r.focus as TrainingFocus,
+    intensity: r.intensity as TrainingIntensity,
+    updatedDate: r.updated_date,
+  };
+}
+
+export function mapPlayerTrainingFocusRow(r: PlayerTrainingFocusRowRecord): PlayerTrainingFocus {
+  return {
+    playerId: r.player_id,
+    clubId: r.club_id,
+    focusArea: r.focus_area as PlayerFocusArea,
+    ...(r.target_position !== null ? { targetPosition: r.target_position as PositionCode } : {}),
+    updatedDate: r.updated_date,
+  };
+}
+
+export function mapDevelopmentLogRow(r: DevelopmentLogRowRecord): DevelopmentLogEntry {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    playerId: r.player_id,
+    date: r.date,
+    seasonYear: r.season_year,
+    attributeKey: r.attribute_key,
+    oldValue: r.old_value,
+    newValue: r.new_value,
+    delta: r.delta,
+    reason: r.reason,
+  };
+}
+
+export function mapU21FixtureRow(r: U21FixtureRowRecord): U21Fixture {
+  return {
+    id: r.id,
+    leagueId: r.league_id,
+    seasonYear: r.season_year,
+    round: r.round,
+    date: r.date,
+    homeClubId: r.home_club_id,
+    awayClubId: r.away_club_id,
+    status: r.status as U21Fixture['status'],
+    homeGoals: r.home_goals,
+    awayGoals: r.away_goals,
+  };
+}
+
+export function mapYouthIntakeRow(r: YouthIntakeRowRecord): YouthIntakeCandidate {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    seasonYear: r.season_year,
+    intakeDate: r.intake_date,
+    player: JSON.parse(r.player_json) as Player,
+    status: r.status as YouthIntakeStatus,
+  };
+}
+
+export function mapStaffCoachingAssignmentRow(
+  r: StaffCoachingAssignmentRowRecord,
+): StaffCoachingAssignment {
+  return {
+    clubId: r.club_id,
+    staffId: r.staff_id,
+    category: r.category as CoachingCategory,
+  };
+}
+
+export function mapClubDelegationRow(r: ClubDelegationRowRecord): ClubDelegationSettings {
+  return {
+    clubId: r.club_id,
+    delegateTraining: r.delegate_training === 1,
+    delegateScouting: r.delegate_scouting === 1,
+    delegateU21: r.delegate_u21 === 1,
   };
 }

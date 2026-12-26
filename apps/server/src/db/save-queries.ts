@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {
+  assessPlayerInjuryRisk,
   computeFfpStatus,
   computeLeagueTable,
   createDefaultManagerState,
@@ -17,6 +18,7 @@ import {
   type Player,
   type StandingRow,
   type Tactic,
+  type TrainingIntensity,
   type TransferWindowStatus,
   type WorldSnapshot,
 } from '@fm-web/engine';
@@ -131,6 +133,9 @@ export interface DashboardPayload {
   ffpStatus: FfpSummary;
   managerPerformance: ManagerPerformanceSummary;
   availableTakeoverClubs: Club[];
+  pendingIntakeCount: number;
+  criticalMedicalCount: number;
+  revealAttributes: boolean;
 }
 
 interface MetaStateRow {
@@ -140,12 +145,13 @@ interface MetaStateRow {
   user_club_id: string;
   manager_name: string;
   manager_state_json: string | null;
+  reveal_attributes?: number;
 }
 
 function readMetaRow(sqlite: ReturnType<typeof openSaveDb>['sqlite'], saveId: string): MetaStateRow {
   const row = sqlite
     .prepare(
-      `SELECT seed, season_year, "current_date", user_club_id, manager_name, manager_state_json
+      `SELECT seed, season_year, "current_date", user_club_id, manager_name, manager_state_json, reveal_attributes
        FROM meta_state WHERE id = 1`,
     )
     .get() as MetaStateRow | undefined;
@@ -298,12 +304,28 @@ export function getDashboardData(
          FROM players WHERE club_id = ? ORDER BY sort_order ASC`,
       )
       .all(club.id) as PlayerRowRecord[];
-    const userSquad = squadRows.map(mapPlayerRow);
+    const allClubPlayers = squadRows.map(mapPlayerRow);
+    const userSquad = allClubPlayers.filter((p) => p.squadTier !== 'U21');
     const injured = userSquad.filter((p) => p.injuryDaysRemaining > 0).length;
     const suspended = userSquad.filter((p) => p.suspendedMatches > 0).length;
     const available = userSquad.filter(
       (p) => p.injuryDaysRemaining <= 0 && p.suspendedMatches <= 0,
     ).length;
+
+    const tpRow = sqlite
+      .prepare('SELECT intensity FROM training_plans WHERE club_id = ?')
+      .get(club.id) as { intensity: string } | undefined;
+    const trainIntensity = (tpRow?.intensity ?? 'NORMAL') as TrainingIntensity;
+    const criticalMedicalCount = allClubPlayers.filter(
+      (p) =>
+        p.injuryDaysRemaining > 0 ||
+        assessPlayerInjuryRisk(club, p, trainIntensity).riskLevel === 'CRITICAL',
+    ).length;
+
+    const pendingIntakeRow = sqlite
+      .prepare(`SELECT COUNT(*) AS cnt FROM youth_intakes WHERE club_id = ? AND status = 'PENDING'`)
+      .get(club.id) as { cnt: number };
+    const pendingIntakeCount = pendingIntakeRow?.cnt ?? 0;
 
     const tacticRow = sqlite
       .prepare(
@@ -493,6 +515,9 @@ export function getDashboardData(
       ffpStatus,
       managerPerformance,
       availableTakeoverClubs,
+      pendingIntakeCount,
+      criticalMedicalCount,
+      revealAttributes: meta.reveal_attributes === 1,
     };
   } finally {
     saveDb.close();

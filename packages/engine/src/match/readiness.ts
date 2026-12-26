@@ -373,6 +373,7 @@ export function computeMatchReadiness(
     const ageRisk = 1.0 + Math.max(0, safeAge - 30) * 0.035;
     const natFit = clampNumber(player.physical.naturalFitness, 1, 20, 10);
     const natFitRisk = 1.0 - ((natFit - 10) / 10) * 0.12;
+    const knockOverrideRisk = knockSeverity === 1 && player.playThroughKnock ? 2.5 : 1.0;
 
     const injuryRiskMultiplier = round4(
       clampNumber(
@@ -382,10 +383,11 @@ export function computeMatchReadiness(
           ageRisk *
           natFitRisk *
           knock.injury *
+          knockOverrideRisk *
           medicalRiskFactor *
           weatherInjuryFactor,
         0.3,
-        8.0,
+        12.0,
         1.0,
       ),
     );

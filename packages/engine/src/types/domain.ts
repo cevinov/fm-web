@@ -15,6 +15,18 @@ import type {
   TransferOffer,
   TransferStatus,
 } from './transfers.js';
+import type {
+  ClubDelegationSettings,
+  ClubTrainingPlan,
+  DevelopmentLogEntry,
+  PlayerTrainingFocus,
+  ScoutingAssignment,
+  ScoutingKnowledgeEntry,
+  SquadTier,
+  StaffCoachingAssignment,
+  U21Fixture,
+  YouthIntakeCandidate,
+} from './m3.js';
 
 /** Standard 14 Football Manager positional codes. */
 export const POSITION_CODES = [
@@ -188,6 +200,12 @@ export interface Player {
   askingPriceUsd?: number | null;
   sellOnClubId?: string | null;
   loanInfo?: PlayerLoanInfo | null;
+  squadTier?: SquadTier;
+  isYouthContract?: boolean;
+  devXp?: number;
+  restDaysRemaining?: number;
+  lightRehab?: boolean;
+  playThroughKnock?: boolean;
 }
 
 /** Club infrastructure ratings (1..20 scale). */
@@ -387,4 +405,14 @@ export interface WorldSnapshot {
   financeLedger?: FinanceLedgerEntry[];
   managerState?: ManagerPerformanceState;
   boardExpectations?: BoardExpectation[];
+  revealAttributes?: boolean;
+  scoutingAssignments?: ScoutingAssignment[];
+  scoutingKnowledge?: ScoutingKnowledgeEntry[];
+  trainingPlans?: ClubTrainingPlan[];
+  playerTrainingFocus?: PlayerTrainingFocus[];
+  developmentLog?: DevelopmentLogEntry[];
+  u21Fixtures?: U21Fixture[];
+  youthIntakes?: YouthIntakeCandidate[];
+  staffCoachingAssignments?: StaffCoachingAssignment[];
+  clubDelegation?: ClubDelegationSettings[];
 }

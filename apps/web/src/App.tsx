@@ -1,20 +1,26 @@
 import { useEffect } from 'react';
 import { FREE_AGENT_CLUB_ID } from '@fm-web/engine';
+import { apiClient } from './api/client.js';
 import { StatusBanner } from './components/common/StatusBanner.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { ContractNegotiationModal } from './components/transfers/ContractNegotiationModal.js';
 import { TransferNegotiationModal } from './components/transfers/TransferNegotiationModal.js';
 import { SackedModal } from './components/manager/SackedModal.js';
+import { AcademyPage } from './pages/AcademyPage.js';
 import { CompetitionsPage } from './pages/CompetitionsPage.js';
 import { DataGuidePage } from './pages/DataGuidePage.js';
 import { FinancesPage } from './pages/FinancesPage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MatchDayPage } from './pages/MatchDayPage.js';
+import { MedicalPage } from './pages/MedicalPage.js';
 import { PlayerProfilePage } from './pages/PlayerProfilePage.js';
 import { SaveManagerPage } from './pages/SaveManagerPage.js';
+import { ScoutingPage } from './pages/ScoutingPage.js';
 import { SquadPage } from './pages/SquadPage.js';
+import { StaffPage } from './pages/StaffPage.js';
 import { TacticsPage } from './pages/TacticsPage.js';
+import { TrainingPage } from './pages/TrainingPage.js';
 import { TransfersPage } from './pages/TransfersPage.js';
 import { useGameStore } from './store/gameStore.js';
 
@@ -42,6 +48,7 @@ export function App() {
 
   const checkAuth = useGameStore((s) => s.checkAuth);
   const setActiveTab = useGameStore((s) => s.setActiveTab);
+  const selectLeague = useGameStore((s) => s.selectLeague);
   const selectPlayer = useGameStore((s) => s.selectPlayer);
   const continueGame = useGameStore((s) => s.continueGame);
   const openSaveManager = useGameStore((s) => s.openSaveManager);
@@ -112,6 +119,8 @@ export function App() {
       nextFixture={dashboard?.nextFixture}
       unreadCount={unreadInboxCount}
       activeTransferAlertsCount={dashboard?.activeTransferAlertsCount ?? 0}
+      criticalMedicalCount={dashboard?.criticalMedicalCount ?? 0}
+      pendingIntakeCount={dashboard?.pendingIntakeCount ?? 0}
       managerPerformance={dashboard?.managerPerformance ?? null}
       transferWindow={dashboard?.transferWindow ?? null}
       activeTab={activeTab}
@@ -124,6 +133,16 @@ export function App() {
       onQuickCheckpoint={() => void createQuickCheckpoint()}
       checkpointSaving={checkpointSaving}
       onLogout={() => void logout()}
+      onGlobalSearch={(q) => apiClient.globalSearch(activeSaveId, q)}
+      onSelectSearchPlayer={(playerId) => {
+        setActiveTab('squad');
+        void selectPlayer(playerId);
+      }}
+      onSelectSearchClub={(leagueId) => {
+        setActiveTab('competitions');
+        void selectLeague(leagueId);
+      }}
+      onSelectSearchStaff={() => setActiveTab('staff')}
       statusBanner={bannerNode}
     >
       {activeTab === 'inbox' ? <InboxPage /> : null}
@@ -155,6 +174,12 @@ export function App() {
       {activeTab === 'tactics' ? <TacticsPage /> : null}
 
       {activeTab === 'transfers' ? <TransfersPage /> : null}
+
+      {activeTab === 'staff' ? <StaffPage /> : null}
+      {activeTab === 'scouting' ? <ScoutingPage /> : null}
+      {activeTab === 'training' ? <TrainingPage /> : null}
+      {activeTab === 'medical' ? <MedicalPage /> : null}
+      {activeTab === 'academy' ? <AcademyPage /> : null}
 
       {activeTab === 'finances' ? <FinancesPage /> : null}
 
