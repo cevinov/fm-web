@@ -31,6 +31,16 @@ const LEAGUE_ALIASES: Record<string, string> = {
   'english championship': 'eng-t2',
   'sky bet championship': 'eng-t2',
   'eng-t2': 'eng-t2',
+  'efl league one': 'eng-t3',
+  'league one': 'eng-t3',
+  'english league one': 'eng-t3',
+  'sky bet league one': 'eng-t3',
+  'eng-t3': 'eng-t3',
+  'efl league two': 'eng-t4',
+  'league two': 'eng-t4',
+  'english league two': 'eng-t4',
+  'sky bet league two': 'eng-t4',
+  'eng-t4': 'eng-t4',
 
   // Spain
   'laliga ea sports': 'esp-t1',
@@ -84,6 +94,10 @@ const LEAGUE_ALIASES: Record<string, string> = {
   'bundesliga 2': 'ger-t2',
   'german 2. bundesliga': 'ger-t2',
   'ger-t2': 'ger-t2',
+  '3. liga': 'ger-t3',
+  '3 liga': 'ger-t3',
+  'german 3. liga': 'ger-t3',
+  'ger-t3': 'ger-t3',
 };
 
 const EAFC_POSITION_MAP: Record<string, PositionCode> = {

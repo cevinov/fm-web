@@ -114,7 +114,7 @@ export interface DashboardPayload {
         leagueId: string;
         leagueName: string;
         leagueSlotKey: string;
-        tier: 1 | 2;
+        tier: number;
         totalTeams: number;
       })
     | null;

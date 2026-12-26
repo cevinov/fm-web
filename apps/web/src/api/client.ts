@@ -186,7 +186,7 @@ export interface DashboardPayload {
         leagueId: string;
         leagueName: string;
         leagueSlotKey: string;
-        tier: 1 | 2;
+        tier: number;
         totalTeams: number;
       })
     | null;
@@ -277,7 +277,7 @@ export interface ScoutingHubResponse {
   scouts: StaffProfile[];
   assignments: EnrichedScoutingAssignment[];
   reports: ScoutedReportRow[];
-  leagues: Array<{ id: string; name: string; tier: 1 | 2 }>;
+  leagues: Array<{ id: string; name: string; tier: number }>;
   nations: Array<{ id: string; code: string; name: string }>;
 }
 

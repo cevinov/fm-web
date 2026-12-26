@@ -422,7 +422,7 @@ export function mapLeagueRow(r: LeagueRowRecord): League {
     slotKey: r.slot_key,
     nationId: r.nation_id,
     name: r.name,
-    tier: r.tier as 1 | 2,
+    tier: r.tier,
     teamCount: r.team_count,
     promotionSpots: r.promotion_spots,
     promotionPlayoffSpots: r.promotion_playoff_spots,

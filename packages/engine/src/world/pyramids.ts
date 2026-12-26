@@ -14,7 +14,7 @@ export interface LeaguePyramidConfig {
   slotKey: string;
   nationId: string;
   name: string;
-  tier: 1 | 2;
+  tier: number;
   teamCount: number;
   promotionSpots: number;
   promotionPlayoffSpots: number;
@@ -29,7 +29,7 @@ export interface NationPyramidConfig {
   code: string;
   name: string;
   reputation: number;
-  leagues: readonly [LeaguePyramidConfig, LeaguePyramidConfig];
+  leagues: readonly LeaguePyramidConfig[];
 }
 
 export interface OuterWorldClubTemplate extends ClubSeedTemplate {
@@ -49,7 +49,7 @@ type RawClubTuple = readonly [
 
 function buildLeagueClubs(
   leagueSlotKey: string,
-  tier: 1 | 2,
+  tier: number,
   topReputation: number,
   bottomReputation: number,
   topCapacity: number,
@@ -125,6 +125,83 @@ const ENG_T2_CLUBS: readonly RawClubTuple[] = [
   ['Oxfordshire Scholars', 'OXS', '#002147', '#F6EB14', 'Headington Hill'],
   ['Derbyshire Rams', 'DBR', '#FFFFFF', '#1F1F1F', 'Derwent Park'],
   ['Solent Dockyard', 'SLD', '#001489', '#FFFFFF', 'Portsea Creek'],
+];
+
+const ENG_T3_CLUBS: readonly RawClubTuple[] = [
+  ['West Midlands Blues', 'WBL', '#003B9A', '#FFFFFF', 'Bordesley Ground'],
+  ['Berkshire Royals', 'BRR', '#004494', '#FFFFFF', 'Madejski Mead'],
+  ['Tyne Valley Lions', 'TVL', '#E52320', '#FFFFFF', 'Stour Side Park'],
+  ['Black Country Terriers', 'BCT', '#0075C9', '#FFFFFF', 'Colne Bridge'],
+  ['South London Addicks', 'SLA', '#D4021D', '#FFFFFF', 'Floyd Valley'],
+  ['Fenland Posh', 'FLP', '#0057B8', '#FFFFFF', 'Nene Embankment'],
+  ['Staffordshire Brewers', 'STB', '#FFD200', '#111111', 'Princess Street Park'],
+  ['South Yorkshire Millers', 'SYM', '#D6001C', '#FFFFFF', 'Don Dock Arena'],
+  ['Lancashire Latics', 'LCL', '#0057B8', '#FFFFFF', 'Robin Moor Park'],
+  ['Buckingham Chairboys', 'BCH', '#1B365D', '#7AB2E1', 'Hillbottom Park'],
+  ['Cotswold Robins', 'CWR', '#D71920', '#FFFFFF', 'Whaddon Field'],
+  ['Surrey Stags', 'SRS', '#0038A8', '#FFFFFF', 'Plough Way Ground'],
+  ['Lincolnshire Imps', 'LCI', '#E30613', '#FFFFFF', 'Witham Bank'],
+  ['Lancashire Seasiders', 'LCS', '#F48120', '#FFFFFF', 'Bloomfield Coast'],
+  ['Cambridgeshire U', 'CMU', '#FFB81C', '#111111', 'Abbey Ditch'],
+  ['Northampton Cobblers', 'NTC', '#7A1C33', '#FFFFFF', 'Sixfields Mead'],
+  ['Shropshire Town', 'SHT', '#0033A0', '#FFD100', 'Oteley Meadow'],
+  ['West Country Gas', 'WCG', '#0052A5', '#FFFFFF', 'Filton Memorial'],
+  ['East Midlands Stags', 'EMS3', '#FDB913', '#0033A0', 'Quarry Lane'],
+  ['Sussex Red Devils', 'SRD', '#E20E18', '#FFFFFF', 'Broadfield Green'],
+  ['Devonshire Grecians', 'DVG', '#E41C23', '#FFFFFF', 'St James Mead'],
+  ['South Yorkshire Tykes', 'SYT', '#E41B23', '#FFFFFF', 'Oakwell Hill'],
+  ['Lancashire Trotters', 'LCT', '#FFFFFF', '#0B2352', 'Middlebrook Arena'],
+  ['Stockport Hatters', 'STH', '#003A8F', '#FFFFFF', 'Edgeley Moor'],
+];
+
+const ENG_T4_CLUBS: readonly RawClubTuple[] = [
+  ['West London Dons', 'WLD', '#1D428A', '#FFD100', 'Plough Meadow'],
+  ['Bradford Bantams', 'BFB', '#6B1F3A', '#F39C12', 'Valley Parade Park'],
+  ['Buckingham Dons', 'BKD', '#FFFFFF', '#111111', 'Denbigh Bowl'],
+  ['South Yorkshire Rovers', 'SYV', '#E20613', '#FFFFFF', 'Eco-Power Heath'],
+  ['Cheshire Magpies', 'CHM', '#111111', '#FFFFFF', 'Meadow Lane Park'],
+  ['Greater Manchester Lions', 'GML', '#D41B23', '#FFFFFF', 'Moor Lane Ground'],
+  ['Essex Shrimpers', 'ESS', '#002D72', '#FFFFFF', 'Colchester Ridge'],
+  ['Kent Gills', 'KTG', '#0052B4', '#FFFFFF', 'Priestfield Heath'],
+  ['Wiltshire Robins', 'WLR', '#E21836', '#FFFFFF', 'County Ground Mead'],
+  ['Staffordshire Valiants', 'STV', '#FFFFFF', '#111111', 'Burslem Park'],
+  ['Berkshire Saddlers', 'BKS', '#E20613', '#FFFFFF', 'Bescot Field'],
+  ['Merseyside Whites', 'MSW', '#004B91', '#FFFFFF', 'Prenton Ridge'],
+  ['Lancashire Shrimps', 'LSM', '#E31B23', '#FFFFFF', 'Globe Coast Park'],
+  ['Salford Reds', 'SFR', '#C8102E', '#FFFFFF', 'Peninsula Mead'],
+  ['Yorkshire Sulphurites', 'YKS', '#FFD200', '#111111', 'Wetherby Lane'],
+  ['Cumbrian Blues', 'CMB', '#004C97', '#FFFFFF', 'Brunton Field'],
+  ['East Anglian Mariners', 'EAM', '#111111', '#FFFFFF', 'Blundell Quay'],
+  ['Lancashire Stanley', 'LCS4', '#E30613', '#FFFFFF', 'Wham Hill Park'],
+  ['Midlands Ravens', 'MDR', '#222222', '#FFD700', 'Barrow Quay'],
+  ['West Midlands Town', 'WMT', '#0057B8', '#FFFFFF', 'Cheltenham Road'],
+  ['Lincolnshire Rovers', 'LCR', '#1A237E', '#E53935', 'Gresty Meadow'],
+  ['South Wales Exiles', 'SWE', '#F6A800', '#111111', 'Rodney Parade'],
+  ['Yorkshire Spireites', 'YSP', '#0038A8', '#FFFFFF', 'Whittington Park'],
+  ['Greater London Hawks', 'LHK', '#006A4E', '#FFFFFF', 'Hayes Lane'],
+];
+
+const GER_T3_CLUBS: readonly RawClubTuple[] = [
+  ['Saxony Dynamo', 'SXD', '#FFD100', '#111111', 'Elbe Field'],
+  ['Bavaria Lions', 'BVL', '#4DA6FF', '#FFFFFF', 'Giesing Meadow'],
+  ['Westphalia Eagles', 'WFE', '#111111', '#008A3E', 'Hammer Street'],
+  ['Saarland Blue-Black', 'SLB', '#00468C', '#111111', 'Ludwigspark Heath'],
+  ['Baden Foresters', 'BDF', '#004B93', '#FFFFFF', 'Alsenweg Ground'],
+  ['Ruhr Red-White', 'RRW', '#E30613', '#FFFFFF', 'Hafenstrasse'],
+  ['Osnabruck Violets', 'OSV', '#7A3E9D', '#FFFFFF', 'Bremer Bridge'],
+  ['Swabian Schanzer', 'SWS3', '#111111', '#D6001C', 'Audi-Sport Heath'],
+  ['Palatinate Reds', 'PLR', '#D71920', '#FFFFFF', 'Betzenberg Slope'],
+  ['Thuringia Blue', 'THB', '#005CA9', '#FFFFFF', 'Steigerwald Mead'],
+  ['Taunus Wiesbaden', 'TWS', '#004E98', '#FFFFFF', 'Brita Field'],
+  ['Bavaria Schanzer II', 'BVS', '#C8102E', '#FFFFFF', 'Grünwald Park'],
+  ['Westphalia Verl', 'WFV', '#FFFFFF', '#111111', 'Poststrasse'],
+  ['Saxony Aue', 'SXA', '#5A2D81', '#FFFFFF', 'Erzgebirge Park'],
+  ['Brandenburg Energy', 'BRE', '#E30613', '#FFFFFF', 'Freundschaft Field'],
+  ['North Rhine Viktoria', 'NRV', '#111111', '#E30613', 'Sportpark Höhenberg'],
+  ['Hesse Kickers', 'HSK', '#0052A5', '#FFFFFF', 'Bieberer Hill'],
+  ['Lower Rhine Zebras', 'LRZ', '#005CA9', '#FFFFFF', 'Wedau Basin'],
+  ['Baden Sand', 'BDS', '#111111', '#FFFFFF', 'Hardtwald Field'],
+  ['Danube Spatzen', 'DSP', '#111111', '#FFFFFF', 'Donaustadion Heath'],
 ];
 
 const ESP_T1_CLUBS: readonly RawClubTuple[] = [
@@ -341,6 +418,34 @@ export const TOP_FIVE_PYRAMIDS: readonly NationPyramidConfig[] = [
         reputation: 7600,
         clubs: buildLeagueClubs('eng-t2', 2, 6550, 4400, 36000, 12500, ENG_T2_CLUBS),
       },
+      {
+        id: 'league-eng-t3',
+        slotKey: 'eng-t3',
+        nationId: 'nation-eng',
+        name: 'League One Tier',
+        tier: 3,
+        teamCount: 24,
+        promotionSpots: 2,
+        promotionPlayoffSpots: 4,
+        relegationSpots: 4,
+        relegationPlayoffSpots: 0,
+        reputation: 6100,
+        clubs: buildLeagueClubs('eng-t3', 3, 5200, 3600, 26000, 6500, ENG_T3_CLUBS),
+      },
+      {
+        id: 'league-eng-t4',
+        slotKey: 'eng-t4',
+        nationId: 'nation-eng',
+        name: 'League Two Tier',
+        tier: 4,
+        teamCount: 24,
+        promotionSpots: 3,
+        promotionPlayoffSpots: 4,
+        relegationSpots: 0,
+        relegationPlayoffSpots: 0,
+        reputation: 4900,
+        clubs: buildLeagueClubs('eng-t4', 4, 4200, 3000, 18000, 4000, ENG_T4_CLUBS),
+      },
     ],
   },
   {
@@ -484,6 +589,20 @@ export const TOP_FIVE_PYRAMIDS: readonly NationPyramidConfig[] = [
         relegationPlayoffSpots: 1,
         reputation: 7250,
         clubs: buildLeagueClubs('ger-t2', 2, 6400, 4350, 48000, 12000, GER_T2_CLUBS),
+      },
+      {
+        id: 'league-ger-t3',
+        slotKey: 'ger-t3',
+        nationId: 'nation-ger',
+        name: '3. Liga Tier',
+        tier: 3,
+        teamCount: 20,
+        promotionSpots: 2,
+        promotionPlayoffSpots: 1,
+        relegationSpots: 0,
+        relegationPlayoffSpots: 0,
+        reputation: 5800,
+        clubs: buildLeagueClubs('ger-t3', 3, 5000, 3450, 32000, 8000, GER_T3_CLUBS),
       },
     ],
   },

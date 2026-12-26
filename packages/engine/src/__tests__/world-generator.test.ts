@@ -42,6 +42,8 @@ describe('TOP_FIVE_PYRAMIDS', () => {
     expect(summary).toEqual([
       { slotKey: 'eng-t1', teamCount: 20, promotionSpots: 0, promotionPlayoffSpots: 0, relegationSpots: 3, relegationPlayoffSpots: 0 },
       { slotKey: 'eng-t2', teamCount: 24, promotionSpots: 2, promotionPlayoffSpots: 4, relegationSpots: 3, relegationPlayoffSpots: 0 },
+      { slotKey: 'eng-t3', teamCount: 24, promotionSpots: 2, promotionPlayoffSpots: 4, relegationSpots: 4, relegationPlayoffSpots: 0 },
+      { slotKey: 'eng-t4', teamCount: 24, promotionSpots: 3, promotionPlayoffSpots: 4, relegationSpots: 0, relegationPlayoffSpots: 0 },
       { slotKey: 'esp-t1', teamCount: 20, promotionSpots: 0, promotionPlayoffSpots: 0, relegationSpots: 3, relegationPlayoffSpots: 0 },
       { slotKey: 'esp-t2', teamCount: 22, promotionSpots: 2, promotionPlayoffSpots: 4, relegationSpots: 3, relegationPlayoffSpots: 0 },
       { slotKey: 'fra-t1', teamCount: 18, promotionSpots: 0, promotionPlayoffSpots: 0, relegationSpots: 2, relegationPlayoffSpots: 1 },
@@ -50,21 +52,22 @@ describe('TOP_FIVE_PYRAMIDS', () => {
       { slotKey: 'ita-t2', teamCount: 20, promotionSpots: 2, promotionPlayoffSpots: 6, relegationSpots: 3, relegationPlayoffSpots: 0 },
       { slotKey: 'ger-t1', teamCount: 18, promotionSpots: 0, promotionPlayoffSpots: 0, relegationSpots: 2, relegationPlayoffSpots: 1 },
       { slotKey: 'ger-t2', teamCount: 18, promotionPlayoffSpots: 1, promotionSpots: 2, relegationSpots: 2, relegationPlayoffSpots: 1 },
+      { slotKey: 'ger-t3', teamCount: 20, promotionPlayoffSpots: 1, promotionSpots: 2, relegationSpots: 0, relegationPlayoffSpots: 0 },
     ]);
   });
 });
 
 describe('generateStarterWorld', () => {
-  it('generates 5 nations, 10 leagues, 198 playable clubs, and valid squads/staff/facilities', () => {
+  it('generates 5 nations, 13 leagues, 266 playable clubs, and valid squads/staff/facilities', () => {
     const world = generateStarterWorld(12345, 2025);
     expect(world.seed).toBe(12345);
     expect(world.seasonYear).toBe(2025);
     expect(world.currentDate).toBe('2025-07-01');
     expect(world.nations).toHaveLength(5);
-    expect(world.leagues).toHaveLength(10);
+    expect(world.leagues).toHaveLength(13);
 
     const playable = world.clubs.filter((c) => !c.isOuterWorld);
-    expect(playable).toHaveLength(198);
+    expect(playable).toHaveLength(266);
     expect(world.clubs.filter((c) => c.isOuterWorld).length).toBeGreaterThanOrEqual(40);
 
     // Stable canonical slot keys & zero copyrighted real-world club names

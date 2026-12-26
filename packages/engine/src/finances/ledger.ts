@@ -81,6 +81,8 @@ const WEEKS_PER_MONTH = 4.33;
 const WEEKS_PER_YEAR = 52;
 const FFP_MAX_LOSS_TIER_1_USD = 35_000_000;
 const FFP_MAX_LOSS_TIER_2_USD = 12_000_000;
+const FFP_MAX_LOSS_TIER_3_USD = 4_000_000;
+const FFP_MAX_LOSS_TIER_4_USD = 1_500_000;
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -117,45 +119,76 @@ function addOneMonthIso(isoDate: string): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function getClubTier(world: WorldSnapshot, club: Club): 1 | 2 {
+function getClubTier(world: WorldSnapshot, club: Club): number {
   const league = world.leagues.find((l) => l.id === club.leagueId);
   if (league) {
     return league.tier;
   }
-  return club.reputation >= 7000 ? 1 : 2;
+  return club.reputation >= 7000 ? 1 : club.reputation >= 5200 ? 2 : club.reputation >= 4100 ? 3 : 4;
 }
 
-function computeTicketPriceUsd(club: Club, tier: 1 | 2): number {
-  const repNorm = clamp((club.reputation - 4000) / 5200, 0, 1);
-  if (tier === 1) {
+function getFfpMaxLossForTier(tier: number): number {
+  if (tier <= 1) return FFP_MAX_LOSS_TIER_1_USD;
+  if (tier === 2) return FFP_MAX_LOSS_TIER_2_USD;
+  if (tier === 3) return FFP_MAX_LOSS_TIER_3_USD;
+  return FFP_MAX_LOSS_TIER_4_USD;
+}
+
+function computeTicketPriceUsd(club: Club, tier: number): number {
+  const repNorm = clamp((club.reputation - 3000) / 6200, 0, 1);
+  if (tier <= 1) {
     return Math.round(55 + repNorm * 40); // $55..$95
   }
-  return Math.round(45 + repNorm * 20); // $45..$65
+  if (tier === 2) {
+    return Math.round(42 + repNorm * 23); // $42..$65
+  }
+  if (tier === 3) {
+    return Math.round(28 + repNorm * 14); // $28..$42
+  }
+  return Math.round(18 + repNorm * 10); // $18..$28
 }
 
-function computeMonthlyTvRevenueUsd(club: Club, tier: 1 | 2): number {
-  const repNorm = clamp((club.reputation - 4000) / 5200, 0, 1);
-  if (tier === 1) {
+function computeMonthlyTvRevenueUsd(club: Club, tier: number): number {
+  const repNorm = clamp((club.reputation - 3000) / 6200, 0, 1);
+  if (tier <= 1) {
     return roundToStep(1_400_000 + Math.pow(repNorm, 1.9) * 6_200_000, 10_000);
   }
-  return roundToStep(250_000 + Math.pow(repNorm, 1.6) * 950_000, 10_000);
+  if (tier === 2) {
+    return roundToStep(250_000 + Math.pow(repNorm, 1.6) * 950_000, 10_000);
+  }
+  if (tier === 3) {
+    return roundToStep(95_000 + Math.pow(repNorm, 1.4) * 180_000, 5_000);
+  }
+  return roundToStep(65_000 + Math.pow(repNorm, 1.3) * 80_000, 5_000);
 }
 
-function computeMonthlySponsorshipUsd(club: Club, tier: 1 | 2): number {
-  const repNorm = clamp((club.reputation - 4000) / 5200, 0, 1);
-  if (tier === 1) {
+function computeMonthlySponsorshipUsd(club: Club, tier: number): number {
+  const repNorm = clamp((club.reputation - 3000) / 6200, 0, 1);
+  if (tier <= 1) {
     return roundToStep(500_000 + Math.pow(repNorm, 2.2) * 5_600_000, 10_000);
   }
-  return roundToStep(120_000 + Math.pow(repNorm, 1.8) * 680_000, 10_000);
+  if (tier === 2) {
+    return roundToStep(120_000 + Math.pow(repNorm, 1.8) * 680_000, 10_000);
+  }
+  if (tier === 3) {
+    return roundToStep(55_000 + Math.pow(repNorm, 1.6) * 180_000, 5_000);
+  }
+  return roundToStep(35_000 + Math.pow(repNorm, 1.5) * 85_000, 5_000);
 }
 
-function computeMonthlyFacilitiesUpkeepUsd(club: Club, tier: 1 | 2): number {
+function computeMonthlyFacilitiesUpkeepUsd(club: Club, tier: number): number {
   const f = club.facilities;
   const avgFac = (f.training + f.youth + f.medical + f.youthRecruitment + f.juniorCoaching) / 5;
-  if (tier === 1) {
+  if (tier <= 1) {
     return roundToStep(avgFac * 45_000 + club.stadiumCapacity * 10, 1_000);
   }
-  return roundToStep(avgFac * 14_000 + club.stadiumCapacity * 4, 1_000);
+  if (tier === 2) {
+    return roundToStep(avgFac * 14_000 + club.stadiumCapacity * 4, 1_000);
+  }
+  if (tier === 3) {
+    return roundToStep(avgFac * 6_000 + club.stadiumCapacity * 2, 1_000);
+  }
+  return roundToStep(avgFac * 3_000 + club.stadiumCapacity * 1, 1_000);
 }
 
 function estimateAnnualOperatingRevenueUsd(world: WorldSnapshot, club: Club): number {
@@ -253,7 +286,7 @@ export function computeFfpStatus(world: WorldSnapshot, clubId: string): FfpSumma
   }
 
   const tier = getClubTier(world, club);
-  const maxAllowedLossUsd = tier === 1 ? FFP_MAX_LOSS_TIER_1_USD : FFP_MAX_LOSS_TIER_2_USD;
+  const maxAllowedLossUsd = getFfpMaxLossForTier(tier);
 
   let seasonIncomeUsd = 0;
   let seasonExpenseUsd = 0;
@@ -908,9 +941,13 @@ export function computeRolloverPrizeAndBudgets(
 
       const rankFactor = clamp((totalTeams - row.position + 1) / totalTeams, 0.05, 1);
       const prizeUsd =
-        tier === 1
+        tier <= 1
           ? roundToStep(4_000_000 + Math.pow(rankFactor, 1.35) * 36_000_000, 100_000)
-          : roundToStep(800_000 + Math.pow(rankFactor, 1.35) * 7_200_000, 50_000);
+          : tier === 2
+            ? roundToStep(800_000 + Math.pow(rankFactor, 1.35) * 7_200_000, 50_000)
+            : tier === 3
+              ? roundToStep(250_000 + Math.pow(rankFactor, 1.3) * 1_600_000, 25_000)
+              : roundToStep(100_000 + Math.pow(rankFactor, 1.25) * 600_000, 10_000);
 
       if (prizeUsd > 0) {
         club.balanceUsd += prizeUsd;
@@ -937,39 +974,40 @@ export function computeRolloverPrizeAndBudgets(
     const committedWages = computeClubWeeklyWageCommitUsd(world, club.id);
 
     const baseTransferBudget =
-      tier === 1
+      tier <= 1
         ? Math.max(8_000_000, roundToStep(10_000_000 + Math.pow(repNorm, 2.0) * 70_000_000, 50_000))
-        : Math.max(750_000, roundToStep(1_000_000 + Math.pow(repNorm, 1.8) * 10_000_000, 50_000));
+        : tier === 2
+          ? Math.max(750_000, roundToStep(1_000_000 + Math.pow(repNorm, 1.8) * 10_000_000, 50_000))
+          : tier === 3
+            ? Math.max(250_000, roundToStep(300_000 + Math.pow(repNorm, 1.6) * 2_000_000, 25_000))
+            : Math.max(100_000, roundToStep(120_000 + Math.pow(repNorm, 1.5) * 700_000, 10_000));
 
     let nextTransferBudget = baseTransferBudget;
+    const bonusCap = tier <= 1 ? 45_000_000 : tier === 2 ? 8_000_000 : tier === 3 ? 2_000_000 : 600_000;
+    const minTransfer = tier <= 1 ? 2_000_000 : tier === 2 ? 300_000 : tier === 3 ? 100_000 : 50_000;
     if (club.balanceUsd > 0) {
-      const balanceBonus = Math.min(
-        club.balanceUsd * 0.25,
-        tier === 1 ? 45_000_000 : 8_000_000,
-      );
+      const balanceBonus = Math.min(club.balanceUsd * 0.25, bonusCap);
       nextTransferBudget += balanceBonus;
     } else {
-      nextTransferBudget = Math.max(
-        tier === 1 ? 2_000_000 : 300_000,
-        baseTransferBudget * 0.45,
-      );
+      nextTransferBudget = Math.max(minTransfer, baseTransferBudget * 0.45);
     }
 
     const baseWageBudget =
-      tier === 1
+      tier <= 1
         ? roundToStep(Math.max(450_000, 400_000 + Math.pow(repNorm, 1.85) * 3_200_000), 1_000)
-        : roundToStep(Math.max(100_000, 90_000 + Math.pow(repNorm, 1.6) * 450_000), 1_000);
+        : tier === 2
+          ? roundToStep(Math.max(100_000, 90_000 + Math.pow(repNorm, 1.6) * 450_000), 1_000)
+          : tier === 3
+            ? roundToStep(Math.max(45_000, 40_000 + Math.pow(repNorm, 1.4) * 140_000), 1_000)
+            : roundToStep(Math.max(25_000, 22_000 + Math.pow(repNorm, 1.3) * 65_000), 1_000);
 
-    const headroomMult = club.balanceUsd >= 0 ? (tier === 1 ? 1.15 : 1.08) : 1.02;
+    const headroomMult = club.balanceUsd >= 0 ? (tier <= 1 ? 1.15 : tier === 2 ? 1.08 : 1.06) : 1.02;
     const nextWageBudget = Math.max(
       baseWageBudget,
       roundToStep(committedWages * headroomMult, 1_000),
     );
 
-    club.transferBudgetUsd = Math.max(
-      tier === 1 ? 2_000_000 : 300_000,
-      roundToStep(nextTransferBudget, 50_000),
-    );
+    club.transferBudgetUsd = Math.max(minTransfer, roundToStep(nextTransferBudget, 25_000));
     club.wageBudgetWeeklyUsd = Math.max(committedWages, nextWageBudget);
   }
 

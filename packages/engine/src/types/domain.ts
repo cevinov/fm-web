@@ -307,7 +307,7 @@ export interface League {
   slotKey: string;
   nationId: string;
   name: string;
-  tier: 1 | 2;
+  tier: number;
   teamCount: number;
   promotionSpots: number;
   promotionPlayoffSpots: number;
