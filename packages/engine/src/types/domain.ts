@@ -27,6 +27,15 @@ import type {
   U21Fixture,
   YouthIntakeCandidate,
 } from './m3.js';
+import type {
+  BoardRequest,
+  DynamicsEvent,
+  JobVacancy,
+  ManagerHistoryEntry,
+  PlayerConcern,
+  PlayerPromise,
+  PressConference,
+} from './m4.js';
 
 /** Standard 14 Football Manager positional codes. */
 export const POSITION_CODES = [
@@ -415,4 +424,13 @@ export interface WorldSnapshot {
   youthIntakes?: YouthIntakeCandidate[];
   staffCoachingAssignments?: StaffCoachingAssignment[];
   clubDelegation?: ClubDelegationSettings[];
+  playerConcerns?: PlayerConcern[];
+  playerPromises?: PlayerPromise[];
+  dynamicsLog?: DynamicsEvent[];
+  pressConferences?: PressConference[];
+  boardRequests?: BoardRequest[];
+  jobVacancies?: JobVacancy[];
+  managerHistory?: ManagerHistoryEntry[];
+  mediaHeat?: number;
+  lastTeamMeetingDate?: string | null;
 }

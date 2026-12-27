@@ -8,6 +8,8 @@ import type {
   League,
   Nation,
   Player,
+  PlayerConcern,
+  PlayerPromise,
   Tactic,
   TransferOffer,
   TransferOfferType,
@@ -44,13 +46,16 @@ export type NavTab =
   | 'inbox'
   | 'squad'
   | 'tactics'
+  | 'dynamics'
   | 'transfers'
-  | 'staff'
   | 'scouting'
+  | 'staff'
   | 'training'
   | 'medical'
   | 'academy'
+  | 'board'
   | 'finances'
+  | 'jobs'
   | 'competitions'
   | 'match'
   | 'data-guide';
@@ -140,8 +145,13 @@ export interface GameStoreState {
   selectedPlayerId: string | null;
   selectedPlayerProfile: ApiPlayerProfile | null;
   selectedPlayerClub: Club | null;
+  selectedPlayerConcerns: PlayerConcern[];
+  selectedPlayerPromises: PlayerPromise[];
   playerProfileLoading: boolean;
   tacticSaving: boolean;
+
+  pressModalOpen: boolean;
+  pressModalConferenceId: string | null;
 
   transfersHub: TransfersHubResponse | null;
   transfersHubLoading: boolean;
@@ -208,6 +218,9 @@ export interface GameStoreState {
   closeTransferModal: () => void;
   openContractModal: (input: ContractModalTarget) => void;
   closeContractModal: () => void;
+  openPressModal: (conferenceId?: string | null) => void;
+  closePressModal: () => void;
+  completeClubSwitch: (newClubName: string) => Promise<void>;
 
   loadTransfersHub: (options?: { silent?: boolean }) => Promise<TransfersHubResponse | null>;
   loadFinances: (options?: { silent?: boolean }) => Promise<FinancesSummaryResponse | null>;
@@ -307,8 +320,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   selectedPlayerId: null,
   selectedPlayerProfile: null,
   selectedPlayerClub: null,
+  selectedPlayerConcerns: [],
+  selectedPlayerPromises: [],
   playerProfileLoading: false,
   tacticSaving: false,
+
+  pressModalOpen: false,
+  pressModalConferenceId: null,
 
   transfersHub: null,
   transfersHubLoading: false,
@@ -331,6 +349,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedPlayerId: null,
       selectedPlayerProfile: null,
       selectedPlayerClub: null,
+      selectedPlayerConcerns: [],
+      selectedPlayerPromises: [],
     }),
 
   openSaveManager: () => set({ showSaveManager: true }),
@@ -762,6 +782,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         selectedPlayerId: null,
         selectedPlayerProfile: null,
         selectedPlayerClub: null,
+        selectedPlayerConcerns: [],
+        selectedPlayerPromises: [],
         playerProfileLoading: false,
       });
       return;
@@ -774,8 +796,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         selectedPlayerId: playerId,
         selectedPlayerProfile: cached,
         selectedPlayerClub: cachedClub,
+        selectedPlayerConcerns: [],
+        selectedPlayerPromises: [],
         playerProfileLoading: false,
       });
+      const saveId = get().activeSaveId;
+      if (saveId && cached.clubId === get().dashboard?.club.id) {
+        void apiClient.getPlayerProfile(saveId, playerId).then((res) => {
+          if (get().selectedPlayerId === playerId) {
+            set({
+              selectedPlayerConcerns: res.concerns ?? [],
+              selectedPlayerPromises: res.promises ?? [],
+            });
+          }
+        }).catch(() => {});
+      }
       return;
     }
 
@@ -787,6 +822,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({
         selectedPlayerProfile: res.player,
         selectedPlayerClub: res.club,
+        selectedPlayerConcerns: res.concerns ?? [],
+        selectedPlayerPromises: res.promises ?? [],
         playerProfileLoading: false,
       });
     } catch (err) {
@@ -839,6 +876,46 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   openContractModal: (input) => set({ contractModalTarget: input }),
 
   closeContractModal: () => set({ contractModalTarget: null }),
+
+  openPressModal: (conferenceId = null) =>
+    set({ pressModalOpen: true, pressModalConferenceId: conferenceId }),
+
+  closePressModal: () =>
+    set({ pressModalOpen: false, pressModalConferenceId: null }),
+
+  completeClubSwitch: async (newClubName) => {
+    const saveId = get().activeSaveId;
+    set({
+      activeTab: 'inbox',
+      selectedPlayerId: null,
+      selectedPlayerProfile: null,
+      selectedPlayerClub: null,
+      selectedPlayerConcerns: [],
+      selectedPlayerPromises: [],
+      squadPlayers: [],
+      squadClub: null,
+      squadTactic: null,
+      transfersHub: null,
+      financesSummary: null,
+      selectedLeagueId: null,
+      competitionDetails: null,
+      shortlistIds: [],
+      transferModalTarget: null,
+      contractModalTarget: null,
+      pressModalOpen: false,
+      pressModalConferenceId: null,
+      statusBanner: {
+        kind: 'success',
+        text: `Appointed new manager of ${newClubName}!`,
+      },
+    });
+    if (!saveId) return;
+    await Promise.all([
+      get().loadSavesAndPacks(),
+      get().refreshDashboard(saveId),
+      get().loadInbox(),
+    ]);
+  },
 
   loadTransfersHub: async (options) => {
     const saveId = get().activeSaveId;
@@ -1573,8 +1650,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedPlayerId: null,
       selectedPlayerProfile: null,
       selectedPlayerClub: null,
+      selectedPlayerConcerns: [],
+      selectedPlayerPromises: [],
       playerProfileLoading: false,
       tacticSaving: false,
+      pressModalOpen: false,
+      pressModalConferenceId: null,
       transfersHub: null,
       transfersHubLoading: false,
       financesSummary: null,

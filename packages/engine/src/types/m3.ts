@@ -44,6 +44,7 @@ export interface ClubDelegationSettings {
   delegateTraining: boolean;
   delegateScouting: boolean;
   delegateU21: boolean;
+  delegatePress?: boolean;
 }
 
 export const STAFF_ROLE_CAPS: Record<StaffRole, number> = {

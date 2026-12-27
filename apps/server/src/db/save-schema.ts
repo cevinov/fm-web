@@ -2,7 +2,7 @@ import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm
 
 export const metaState = sqliteTable('meta_state', {
   id: integer('id').primaryKey(),
-  schemaVersion: integer('schema_version').notNull().default(3),
+  schemaVersion: integer('schema_version').notNull().default(4),
   seed: integer('seed').notNull(),
   seasonYear: integer('season_year').notNull(),
   currentDate: text('current_date').notNull(),
@@ -11,6 +11,8 @@ export const metaState = sqliteTable('meta_state', {
   seasonHistoryJson: text('season_history_json'),
   managerStateJson: text('manager_state_json'),
   revealAttributes: integer('reveal_attributes').notNull().default(0),
+  mediaHeat: real('media_heat').notNull().default(20),
+  lastTeamMeetingDate: text('last_team_meeting_date'),
   updatedAt: integer('updated_at').notNull(),
 });
 
@@ -551,6 +553,7 @@ export const clubDelegation = sqliteTable('club_delegation', {
   delegateTraining: integer('delegate_training').notNull().default(0),
   delegateScouting: integer('delegate_scouting').notNull().default(0),
   delegateU21: integer('delegate_u21').notNull().default(1),
+  delegatePress: integer('delegate_press').notNull().default(0),
 });
 
 export const playerPromises = sqliteTable(
@@ -590,6 +593,130 @@ export const boardExpectations = sqliteTable(
   (table) => [index('idx_board_expectations_club_id').on(table.clubId)],
 );
 
+// Milestone 4 tables
+export const playerConcerns = sqliteTable(
+  'player_concerns',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    playerId: text('player_id').notNull(),
+    concernType: text('concern_type').notNull(),
+    severity: text('severity').notNull(),
+    summary: text('summary').notNull(),
+    createdDate: text('created_date').notNull(),
+    status: text('status').notNull(),
+    lastChatDate: text('last_chat_date'),
+    updatedAt: integer('updated_at').notNull().default(0),
+  },
+  (table) => [
+    index('idx_player_concerns_club_id').on(table.clubId),
+    index('idx_player_concerns_player_id').on(table.playerId),
+    index('idx_player_concerns_status').on(table.status),
+  ],
+);
+
+export const dynamicsLog = sqliteTable(
+  'dynamics_log',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    date: text('date').notNull(),
+    eventType: text('event_type').notNull(),
+    actorId: text('actor_id'),
+    summary: text('summary').notNull(),
+    moraleDelta: real('morale_delta').notNull().default(0),
+    atmosphereDelta: real('atmosphere_delta').notNull().default(0),
+  },
+  (table) => [
+    index('idx_dynamics_log_club_id').on(table.clubId),
+    index('idx_dynamics_log_date').on(table.date),
+  ],
+);
+
+export const pressConferences = sqliteTable(
+  'press_conferences',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    fixtureId: text('fixture_id').notNull(),
+    kind: text('kind').notNull(),
+    status: text('status').notNull(),
+    questionsJson: text('questions_json').notNull(),
+    answersJson: text('answers_json').notNull(),
+    delegated: integer('delegated').notNull().default(0),
+    summary: text('summary'),
+    createdDate: text('created_date').notNull(),
+    completedDate: text('completed_date'),
+  },
+  (table) => [
+    index('idx_press_conferences_club_id').on(table.clubId),
+    index('idx_press_conferences_status').on(table.status),
+    index('idx_press_conferences_fixture_id').on(table.fixtureId),
+  ],
+);
+
+export const boardRequests = sqliteTable(
+  'board_requests',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    requestType: text('request_type').notNull(),
+    status: text('status').notNull(),
+    costUsd: integer('cost_usd').notNull(),
+    amountUsd: integer('amount_usd'),
+    payloadJson: text('payload_json'),
+    rationale: text('rationale').notNull(),
+    responseMessage: text('response_message').notNull(),
+    persuaded: integer('persuaded').notNull().default(0),
+    requestedDate: text('requested_date').notNull(),
+    targetDate: text('target_date'),
+    completedDate: text('completed_date'),
+  },
+  (table) => [
+    index('idx_board_requests_club_id').on(table.clubId),
+    index('idx_board_requests_status').on(table.status),
+  ],
+);
+
+export const jobVacancies = sqliteTable(
+  'job_vacancies',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    leagueId: text('league_id').notNull(),
+    tier: integer('tier').notNull(),
+    minReputation: integer('min_reputation').notNull(),
+    reason: text('reason').notNull(),
+    postedDate: text('posted_date').notNull(),
+    status: text('status').notNull(),
+    interviewJson: text('interview_json'),
+    offerDate: text('offer_date'),
+    offerExpiresDate: text('offer_expires_date'),
+  },
+  (table) => [
+    index('idx_job_vacancies_club_id').on(table.clubId),
+    index('idx_job_vacancies_status').on(table.status),
+  ],
+);
+
+export const managerHistory = sqliteTable(
+  'manager_history',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    clubName: text('club_name').notNull(),
+    leagueId: text('league_id').notNull(),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date'),
+    reason: text('reason').notNull(),
+    played: integer('played').notNull().default(0),
+    won: integer('won').notNull().default(0),
+    drawn: integer('drawn').notNull().default(0),
+    lost: integer('lost').notNull().default(0),
+  },
+  (table) => [index('idx_manager_history_club_id').on(table.clubId)],
+);
+
 export const saveSchema = {
   metaState,
   nations,
@@ -621,4 +748,10 @@ export const saveSchema = {
   clubDelegation,
   playerPromises,
   boardExpectations,
+  playerConcerns,
+  dynamicsLog,
+  pressConferences,
+  boardRequests,
+  jobVacancies,
+  managerHistory,
 };

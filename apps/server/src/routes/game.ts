@@ -145,6 +145,12 @@ export function registerGameRoutes(
       club: profile.club,
       isOwnPlayer: profile.player.clubId === meta.userClubId,
       revealAttributes: Boolean(world.revealAttributes),
+      concerns: (world.playerConcerns ?? []).filter(
+        (c) => c.playerId === profile.player.id && c.clubId === meta.userClubId,
+      ),
+      promises: (world.playerPromises ?? []).filter(
+        (p) => p.playerId === profile.player.id && p.clubId === meta.userClubId,
+      ),
     };
   });
 

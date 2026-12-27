@@ -37,6 +37,16 @@ import {
   processWeeklyTraining,
 } from '../training/training.js';
 import { createDefaultManagerState } from '../world/generator.js';
+import { processDueBoardRequests } from '../board/board.js';
+import { evaluatePlayingTimeConcerns } from '../dynamics/dynamics.js';
+import {
+  ensureVacanciesForUnemployed,
+  processAiManagerChurn,
+} from '../jobs/job-market.js';
+import {
+  delegatePressConference,
+  generatePressConference,
+} from '../media/press.js';
 import {
   applyMonthlyFinanceManagerCheck,
   scoreMatchForManager,
@@ -193,6 +203,121 @@ function cloneMilestone3State(world: WorldSnapshot): Pick<
     staffCoachingAssignments: (world.staffCoachingAssignments ?? []).map((a) => ({ ...a })),
     clubDelegation: (world.clubDelegation ?? []).map((d) => ({ ...d })),
   };
+}
+
+function cloneMilestone4State(world: WorldSnapshot): Pick<
+  WorldSnapshot,
+  | 'playerConcerns'
+  | 'playerPromises'
+  | 'dynamicsLog'
+  | 'pressConferences'
+  | 'boardRequests'
+  | 'jobVacancies'
+  | 'managerHistory'
+  | 'mediaHeat'
+  | 'lastTeamMeetingDate'
+> {
+  return {
+    playerConcerns: (world.playerConcerns ?? []).map((c) => ({ ...c })),
+    playerPromises: (world.playerPromises ?? []).map((p) => ({ ...p })),
+    dynamicsLog: (world.dynamicsLog ?? []).map((e) => ({ ...e })),
+    pressConferences: (world.pressConferences ?? []).map((pc) => ({
+      ...pc,
+      questions: pc.questions.map((q) => ({ ...q, options: q.options.map((o) => ({ ...o })) })),
+      answers: { ...pc.answers },
+    })),
+    boardRequests: (world.boardRequests ?? []).map((r) => ({ ...r })),
+    jobVacancies: (world.jobVacancies ?? []).map((v) => ({
+      ...v,
+      interviewQuestions: v.interviewQuestions
+        ? v.interviewQuestions.map((q) => ({ ...q, options: q.options.map((o) => ({ ...o })) }))
+        : undefined,
+    })),
+    managerHistory: (world.managerHistory ?? []).map((h) => ({ ...h })),
+    mediaHeat: world.mediaHeat ?? 20,
+    lastTeamMeetingDate: world.lastTeamMeetingDate ?? null,
+  };
+}
+
+function getClubRecentForm(
+  fixtures: Fixture[],
+  clubId: string,
+  limit = 5,
+): Array<'W' | 'D' | 'L'> {
+  return fixtures
+    .filter(
+      (f) =>
+        f.status === 'PLAYED' &&
+        f.homeGoals !== null &&
+        f.awayGoals !== null &&
+        (f.homeClubId === clubId || f.awayClubId === clubId),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date) || b.round - a.round)
+    .slice(0, limit)
+    .reverse()
+    .map((f) => {
+      const gf = f.homeClubId === clubId ? f.homeGoals! : f.awayGoals!;
+      const ga = f.homeClubId === clubId ? f.awayGoals! : f.homeGoals!;
+      return gf > ga ? 'W' : gf < ga ? 'L' : 'D';
+    });
+}
+
+/**
+ * Ensures a post-match press conference exists for a completed user fixture.
+ * Auto-delegates if `clubDelegation.delegatePress` is enabled.
+ */
+export function applyPostMatchPressIfNeeded(
+  world: WorldSnapshot,
+  fixture: Fixture,
+  userClubId: string,
+  rng: SeededRng,
+): InboxMessage[] {
+  if (fixture.homeClubId !== userClubId && fixture.awayClubId !== userClubId) {
+    return [];
+  }
+  if (!world.pressConferences) {
+    world.pressConferences = [];
+  }
+  const confId = `press-post_match-${fixture.id}`;
+  if (world.pressConferences.some((pc) => pc.id === confId || (pc.fixtureId === fixture.id && pc.kind === 'POST_MATCH'))) {
+    return [];
+  }
+
+  const userClub = world.clubs.find((c) => c.id === userClubId);
+  const oppId = fixture.homeClubId === userClubId ? fixture.awayClubId : fixture.homeClubId;
+  const oppClub = world.clubs.find((c) => c.id === oppId);
+  if (!userClub || !oppClub) return [];
+
+  const conf = generatePressConference(
+    fixture,
+    'POST_MATCH',
+    userClub,
+    oppClub,
+    world.managerState,
+    world.currentDate,
+    rng,
+  );
+
+  const delegation = (world.clubDelegation ?? []).find((d) => d.clubId === userClubId);
+  if (delegation?.delegatePress) {
+    const res = delegatePressConference(
+      conf,
+      userClub,
+      world.players,
+      world.staff,
+      world.managerState,
+      world.currentDate,
+      rng.fork(77),
+    );
+    world.pressConferences.push(res.conference);
+    world.mediaHeat = clamp((world.mediaHeat ?? 20) + res.mediaHeatDelta, 0, 100);
+    if (!world.dynamicsLog) world.dynamicsLog = [];
+    world.dynamicsLog.push(res.event);
+    return [res.inboxMessage];
+  }
+
+  world.pressConferences.push(conf);
+  return [];
 }
 
 function applyMatchReportEffects(
@@ -392,9 +517,11 @@ export function applyMatchReportToWorld(
   });
 
   const m2State = cloneMilestone2State(world);
+  const m4State = cloneMilestone4State(world);
   const nextWorld: WorldSnapshot = {
     ...world,
     ...m2State,
+    ...m4State,
     clubs: Array.from(clubMap.values()),
     players: Array.from(playerMap.values()),
     fixtures,
@@ -424,6 +551,14 @@ export function applyMatchReportToWorld(
     const scoreRng = createRng((world.seed ^ hashString32(fixtureId)) >>> 0);
     const mgrRes = scoreMatchForManager(nextWorld, targetFixture, report, userClubId, scoreRng);
     mergeInboxMessages(nextWorld, mgrRes.inboxItems, newInboxItems);
+
+    const pressInbox = applyPostMatchPressIfNeeded(
+      nextWorld,
+      targetFixture,
+      userClubId,
+      scoreRng.fork(55),
+    );
+    mergeInboxMessages(nextWorld, pressInbox, newInboxItems);
   }
 
   return {
@@ -566,11 +701,13 @@ export function advanceOneDay(
 
   const m2State = cloneMilestone2State(world);
   const m3State = cloneMilestone3State(world);
+  const m4State = cloneMilestone4State(world);
   const nextMatchReports: Record<string, MatchReport> = { ...(world.matchReports ?? {}) };
   const nextWorld: WorldSnapshot = {
     ...world,
     ...m2State,
     ...m3State,
+    ...m4State,
     currentDate: nextDate,
     clubs: Array.from(clubMap.values()),
     players,
@@ -586,10 +723,35 @@ export function advanceOneDay(
   applyDelegatedScouting(nextWorld, userClubId, nextDate);
   advanceScoutingAssignments(nextWorld, nextDate, userClubId);
 
+  // 1c. Daily M4 due board facility/stadium upgrades
+  const dueBoard = processDueBoardRequests(nextWorld, nextDate);
+  mergeInboxMessages(nextWorld, dueBoard.inboxItems, newInboxItems);
+
   if (isUtcMonday(nextDate)) {
     applyDelegatedTraining(nextWorld, userClubId, nextDate);
     processWeeklyTraining(nextWorld, nextDate, userClubId);
     simulateU21FixturesForDate(nextWorld, nextDate, rng.fork(606));
+
+    // Weekly M4 dynamics & AI manager churn
+    const userClubForDyn = clubMap.get(userClubId);
+    if (userClubForDyn) {
+      const recentForm = getClubRecentForm(nextWorld.fixtures, userClubId, 5);
+      const dynRes = evaluatePlayingTimeConcerns(
+        userClubForDyn,
+        nextWorld.players,
+        nextWorld.playerConcerns ?? [],
+        nextWorld.playerPromises ?? [],
+        nextDate,
+        rng.fork(808),
+        recentForm,
+      );
+      nextWorld.playerConcerns = dynRes.concerns;
+      nextWorld.playerPromises = dynRes.promises;
+      if (dynRes.events.length > 0) {
+        nextWorld.dynamicsLog = [...(nextWorld.dynamicsLog ?? []), ...dynRes.events];
+      }
+    }
+    processAiManagerChurn(nextWorld, nextDate, rng.fork(909), userClubId);
   }
 
   if (nextDate.endsWith('-03-15')) {
@@ -797,9 +959,85 @@ export function advanceOneDay(
     mergeInboxMessages(nextWorld, [deadlineMsg], newInboxItems);
   }
 
+  // 8b. Generate pre-match press conference 1 day before user's fixture (auto-delegate if enabled)
+  const tomorrow = addUtcDaysIso(nextDate, 1);
+  const tomorrowUserFix = nextWorld.fixtures.find(
+    (f) =>
+      f.status === 'SCHEDULED' &&
+      f.date === tomorrow &&
+      (f.homeClubId === userClubId || f.awayClubId === userClubId),
+  );
+  if (tomorrowUserFix) {
+    if (!nextWorld.pressConferences) {
+      nextWorld.pressConferences = [];
+    }
+    const alreadyExists = nextWorld.pressConferences.some(
+      (pc) => pc.fixtureId === tomorrowUserFix.id && pc.kind === 'PRE_MATCH',
+    );
+    if (!alreadyExists && userClub) {
+      const oppId =
+        tomorrowUserFix.homeClubId === userClubId
+          ? tomorrowUserFix.awayClubId
+          : tomorrowUserFix.homeClubId;
+      const oppClub = clubMap.get(oppId);
+      if (oppClub) {
+        const preConf = generatePressConference(
+          tomorrowUserFix,
+          'PRE_MATCH',
+          userClub,
+          oppClub,
+          nextWorld.managerState,
+          nextDate,
+          rng.fork(1111),
+        );
+        const delegation = (nextWorld.clubDelegation ?? []).find((d) => d.clubId === userClubId);
+        if (delegation?.delegatePress) {
+          const delegatedRes = delegatePressConference(
+            preConf,
+            userClub,
+            nextWorld.players,
+            nextWorld.staff,
+            nextWorld.managerState,
+            nextDate,
+            rng.fork(1112),
+          );
+          nextWorld.pressConferences.push(delegatedRes.conference);
+          nextWorld.mediaHeat = clamp(
+            (nextWorld.mediaHeat ?? 20) + delegatedRes.mediaHeatDelta,
+            0,
+            100,
+          );
+          nextWorld.dynamicsLog = [...(nextWorld.dynamicsLog ?? []), delegatedRes.event];
+          mergeInboxMessages(nextWorld, [delegatedRes.inboxMessage], newInboxItems);
+        } else {
+          nextWorld.pressConferences.push(preConf);
+          mergeInboxMessages(
+            nextWorld,
+            [
+              {
+                id: `inbox-press-invite-${tomorrowUserFix.id}`,
+                date: nextDate,
+                category: 'NEWS',
+                subject: `Pre-Match Press Conference vs ${oppClub.shortName}`,
+                body: `Journalists are ready ahead of tomorrow's clash against ${oppClub.name}. Respond yourself or send your Assistant Manager.`,
+                sender: 'Press Officer',
+                read: false,
+                mandatoryAction: false,
+                relatedClubId: userClubId,
+                relatedFixtureId: tomorrowUserFix.id,
+              },
+            ],
+            newInboxItems,
+          );
+        }
+      }
+    }
+  }
+
   // 9. Determine stopReason & matchday / season-complete inbox alerts
   let stopReason: DayTickStopReason = 'NONE';
   if (nextWorld.managerState?.status === 'SACKED') {
+    ensureVacanciesForUnemployed(nextWorld, nextDate, rng.fork(1212), userClubId);
     stopReason = 'SACKED';
   } else if (userFixtureToday !== null) {
     const uFix = userFixtureToday as Fixture;

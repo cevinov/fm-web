@@ -12,6 +12,7 @@ export function SackedModal() {
   const transferActionLoading = useGameStore((s) => s.transferActionLoading);
   const takeManagerJob = useGameStore((s) => s.takeManagerJob);
   const openSaveManager = useGameStore((s) => s.openSaveManager);
+  const setActiveTab = useGameStore((s) => s.setActiveTab);
 
   const perf = dashboard?.managerPerformance;
   if (!perf || perf.status !== 'SACKED') {
@@ -122,7 +123,15 @@ export function SackedModal() {
           </div>
 
           {/* Footer Action */}
-          <div className="flex justify-end border-t border-[#1f293d] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1f293d] pt-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('jobs')}
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+            >
+              <Briefcase className="h-3.5 w-3.5" />
+              <span>Browse Open Jobs</span>
+            </button>
             <button
               type="button"
               onClick={openSaveManager}
