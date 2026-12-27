@@ -3,14 +3,18 @@ import { FREE_AGENT_CLUB_ID } from '@fm-web/engine';
 import { apiClient } from './api/client.js';
 import { StatusBanner } from './components/common/StatusBanner.js';
 import { AppShell } from './components/layout/AppShell.js';
+import { PressConferenceModal } from './components/media/PressConferenceModal.js';
 import { ContractNegotiationModal } from './components/transfers/ContractNegotiationModal.js';
 import { TransferNegotiationModal } from './components/transfers/TransferNegotiationModal.js';
 import { SackedModal } from './components/manager/SackedModal.js';
 import { AcademyPage } from './pages/AcademyPage.js';
+import { BoardPage } from './pages/BoardPage.js';
 import { CompetitionsPage } from './pages/CompetitionsPage.js';
 import { DataGuidePage } from './pages/DataGuidePage.js';
+import { DynamicsPage } from './pages/DynamicsPage.js';
 import { FinancesPage } from './pages/FinancesPage.js';
 import { InboxPage } from './pages/InboxPage.js';
+import { JobsPage } from './pages/JobsPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MatchDayPage } from './pages/MatchDayPage.js';
 import { MedicalPage } from './pages/MedicalPage.js';
@@ -42,9 +46,13 @@ export function App() {
   const selectedPlayerId = useGameStore((s) => s.selectedPlayerId);
   const selectedPlayerProfile = useGameStore((s) => s.selectedPlayerProfile);
   const selectedPlayerClub = useGameStore((s) => s.selectedPlayerClub);
+  const selectedPlayerConcerns = useGameStore((s) => s.selectedPlayerConcerns);
+  const selectedPlayerPromises = useGameStore((s) => s.selectedPlayerPromises);
   const playerProfileLoading = useGameStore((s) => s.playerProfileLoading);
   const transferModalTarget = useGameStore((s) => s.transferModalTarget);
   const contractModalTarget = useGameStore((s) => s.contractModalTarget);
+  const pressModalOpen = useGameStore((s) => s.pressModalOpen);
+  const pressModalConferenceId = useGameStore((s) => s.pressModalConferenceId);
 
   const checkAuth = useGameStore((s) => s.checkAuth);
   const setActiveTab = useGameStore((s) => s.setActiveTab);
@@ -55,6 +63,8 @@ export function App() {
   const createQuickCheckpoint = useGameStore((s) => s.createQuickCheckpoint);
   const logout = useGameStore((s) => s.logout);
   const clearStatusBanner = useGameStore((s) => s.clearStatusBanner);
+  const openPressModal = useGameStore((s) => s.openPressModal);
+  const closePressModal = useGameStore((s) => s.closePressModal);
 
   useEffect(() => {
     void checkAuth();
@@ -121,6 +131,11 @@ export function App() {
       activeTransferAlertsCount={dashboard?.activeTransferAlertsCount ?? 0}
       criticalMedicalCount={dashboard?.criticalMedicalCount ?? 0}
       pendingIntakeCount={dashboard?.pendingIntakeCount ?? 0}
+      openConcerns={dashboard?.openConcerns ?? 0}
+      pendingConferences={dashboard?.pendingConferences ?? 0}
+      openJobs={dashboard?.openJobs ?? 0}
+      hasUltimatum={Boolean(dashboard?.managerPerformance?.ultimatum)}
+      onOpenPress={() => openPressModal()}
       managerPerformance={dashboard?.managerPerformance ?? null}
       transferWindow={dashboard?.transferWindow ?? null}
       activeTab={activeTab}
@@ -160,6 +175,8 @@ export function App() {
                     ? (dashboard?.club ?? null)
                     : null))
             }
+            activeConcerns={selectedPlayerConcerns}
+            activePromises={selectedPlayerPromises}
             onBack={() => void selectPlayer(null)}
           />
         ) : selectedPlayerId && playerProfileLoading ? (
@@ -172,6 +189,7 @@ export function App() {
       ) : null}
 
       {activeTab === 'tactics' ? <TacticsPage /> : null}
+      {activeTab === 'dynamics' ? <DynamicsPage /> : null}
 
       {activeTab === 'transfers' ? <TransfersPage /> : null}
 
@@ -181,7 +199,9 @@ export function App() {
       {activeTab === 'medical' ? <MedicalPage /> : null}
       {activeTab === 'academy' ? <AcademyPage /> : null}
 
+      {activeTab === 'board' ? <BoardPage /> : null}
       {activeTab === 'finances' ? <FinancesPage /> : null}
+      {activeTab === 'jobs' ? <JobsPage /> : null}
 
       {activeTab === 'match' ? <MatchDayPage /> : null}
 
@@ -189,7 +209,15 @@ export function App() {
 
       {transferModalTarget ? <TransferNegotiationModal /> : null}
       {contractModalTarget ? <ContractNegotiationModal /> : null}
-      {dashboard?.managerPerformance?.status === 'SACKED' ? <SackedModal /> : null}
+      {pressModalOpen ? (
+        <PressConferenceModal
+          conferenceId={pressModalConferenceId}
+          onClose={closePressModal}
+        />
+      ) : null}
+      {dashboard?.managerPerformance?.status === 'SACKED' && activeTab !== 'jobs' ? (
+        <SackedModal />
+      ) : null}
     </AppShell>
   );
 }

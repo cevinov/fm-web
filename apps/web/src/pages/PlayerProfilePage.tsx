@@ -9,6 +9,8 @@ import {
   type AttributeRef,
   type Club,
   type Player,
+  type PlayerConcern,
+  type PlayerPromise,
   type PlayerRoleId,
   type PositionCode,
   type TransferStatus,
@@ -23,7 +25,9 @@ import {
   Binoculars,
   CheckCircle2,
   FileSignature,
+  Handshake,
   Megaphone,
+  MessageSquare,
   ShieldAlert,
   Sparkles,
   Star,
@@ -31,6 +35,7 @@ import {
 } from 'lucide-react';
 import { apiClient, type ApiPlayerProfile } from '../api/client.js';
 import { ClubBadge } from '../components/common/ClubBadge.js';
+import { PlayerChatModal } from '../components/dynamics/PlayerChatModal.js';
 import { useGameStore } from '../store/gameStore.js';
 import { formatUsd, formatWeeklyWageUsd, getAttrTierClass } from '../utils/format.js';
 import {
@@ -52,6 +57,8 @@ import {
 export interface PlayerProfilePageProps {
   player: ApiPlayerProfile;
   club?: Club | null;
+  activeConcerns?: PlayerConcern[];
+  activePromises?: PlayerPromise[];
   onBack?: () => void;
 }
 
@@ -187,7 +194,13 @@ function AttributeTableCard({
  * role-key attribute highlighting, 14-position familiarity pitch diagram,
  * fitness/morale/injury readout, USD contract terms, and season performance stats.
  */
-export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePageProps) {
+export function PlayerProfilePage({
+  player,
+  club,
+  activeConcerns: propConcerns,
+  activePromises: propPromises,
+  onBack,
+}: PlayerProfilePageProps) {
   const activeSaveId = useGameStore((s) => s.activeSaveId);
   const dashboard = useGameStore((s) => s.dashboard);
   const transfersHub = useGameStore((s) => s.transfersHub);
@@ -206,7 +219,18 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
   const [localTransferStatus, setLocalTransferStatus] = useState<TransferStatus>(
     player.transferStatus ?? 'NONE',
   );
+  const [chatOpen, setChatOpen] = useState(false);
+  const [loadedConcerns, setLoadedConcerns] = useState<PlayerConcern[]>(propConcerns ?? []);
+  const [loadedPromises, setLoadedPromises] = useState<PlayerPromise[]>(propPromises ?? []);
   const hubHydrateKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setLoadedConcerns(propConcerns ?? []);
+  }, [propConcerns, player.id]);
+
+  useEffect(() => {
+    setLoadedPromises(propPromises ?? []);
+  }, [propPromises, player.id]);
 
   useEffect(() => {
     setSelectedRole(getDefaultRoleForPosition(player.primaryPosition));
@@ -234,6 +258,7 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
   const isOwnPermanentPlayer = Boolean(
     userClubId && player.clubId === userClubId && !player.loanInfo,
   );
+  const isOwnClubPlayer = Boolean(userClubId && player.clubId === userClubId);
   const isOtherClubPlayer = Boolean(
     userClubId && !isFreeAgent && player.clubId !== userClubId && !isLoanOut,
   );
@@ -538,6 +563,17 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
                 </button>
               ) : null}
 
+              {isOwnClubPlayer ? (
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 transition-colors"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span>1-on-1 Chat</span>
+                </button>
+              ) : null}
+
               {isOwnPermanentPlayer ? (
                 <>
                   <button
@@ -668,6 +704,39 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
               </div>
             ) : null}
           </div>
+
+          {(loadedConcerns.some((c) => c.status !== 'RESOLVED') ||
+            loadedPromises.some((p) => p.status === 'ACTIVE')) ? (
+            <div
+              data-testid="player-dynamics-pills"
+              className="flex flex-wrap gap-1.5"
+            >
+              {loadedConcerns
+                .filter((c) => c.status !== 'RESOLVED')
+                .map((c) => (
+                  <span
+                    key={c.id}
+                    className="inline-flex items-center gap-1 rounded border border-amber-500/45 bg-amber-950/40 px-2 py-0.5 text-[10px] font-semibold text-amber-200"
+                  >
+                    <AlertTriangle className="h-3 w-3 text-amber-400" />
+                    <span>{c.summary}</span>
+                  </span>
+                ))}
+              {loadedPromises
+                .filter((p) => p.status === 'ACTIVE')
+                .map((p) => (
+                  <span
+                    key={p.id}
+                    className="inline-flex items-center gap-1 rounded border border-sky-500/45 bg-sky-950/40 px-2 py-0.5 text-[10px] font-semibold text-sky-200"
+                  >
+                    <Handshake className="h-3 w-3 text-sky-400" />
+                    <span>
+                      Promise: {p.description} (due {p.targetDate})
+                    </span>
+                  </span>
+                ))}
+            </div>
+          ) : null}
 
           {player.concerns && player.concerns.length > 0 ? (
             <div className="rounded border border-amber-500/35 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200">
@@ -1005,6 +1074,26 @@ export function PlayerProfilePage({ player, club, onBack }: PlayerProfilePagePro
           )}
         </div>
       </div>
+      {chatOpen ? (
+        <PlayerChatModal
+          playerId={player.id}
+          playerName={player.name}
+          onClose={() => setChatOpen(false)}
+          onCompleted={(res) => {
+            if (res.promiseCreated) {
+              setLoadedPromises((prev) => [res.promiseCreated!, ...prev]);
+            }
+            if (res.concernUpdated) {
+              setLoadedConcerns((prev) => {
+                const exists = prev.some((c) => c.id === res.concernUpdated!.id);
+                return exists
+                  ? prev.map((c) => (c.id === res.concernUpdated!.id ? res.concernUpdated! : c))
+                  : [res.concernUpdated!, ...prev];
+              });
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }

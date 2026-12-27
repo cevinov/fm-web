@@ -10,6 +10,7 @@ import {
   Handshake,
   Inbox as InboxIcon,
   MailOpen,
+  Mic,
   ShieldAlert,
   TrendingUp,
   X,
@@ -89,6 +90,7 @@ export function InboxPage() {
   const respondTransferOffer = useGameStore((s) => s.respondTransferOffer);
   const openTransferModal = useGameStore((s) => s.openTransferModal);
   const openContractModal = useGameStore((s) => s.openContractModal);
+  const openPressModal = useGameStore((s) => s.openPressModal);
 
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | InboxCategory>('ALL');
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -344,6 +346,16 @@ export function InboxPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {(dashboard?.pendingConferences ?? 0) > 0 ? (
+              <button
+                type="button"
+                onClick={() => openPressModal()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/45 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 transition-colors"
+              >
+                <Mic className="h-3.5 w-3.5" />
+                <span>Press Conference ({dashboard?.pendingConferences})</span>
+              </button>
+            ) : null}
             <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
               <input
                 type="checkbox"

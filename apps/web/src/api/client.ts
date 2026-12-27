@@ -1,8 +1,11 @@
 import type {
   ActiveLoan,
   AgreedPlayingTime,
+  BoardEvaluationResult,
   BoardExpectation,
   BoardExpectationStatus,
+  BoardRequest,
+  BoardRequestType,
   Club,
   ClubDelegationSettings,
   ClubFinancesSummary,
@@ -13,23 +16,36 @@ import type {
   ContractNegotiationType,
   DayTickStopReason,
   DevelopmentLogEntry,
+  DynamicsEvent,
   FfpSummary,
   Fixture,
+  HierarchyEntry,
+  HierarchyTier,
   InboxMessage,
   InstallmentSchedule,
+  JobInterviewQuestion,
+  JobVacancy,
   League,
+  ManagerHistoryEntry,
   ManagerPerformanceState,
   MaskedPlayerView,
   MedicalActionType,
   Nation,
   PendingTransfer,
   Player,
+  PlayerChatOption,
+  PlayerChatResult,
+  PlayerChatTopic,
   PlayerComparisonResult,
+  PlayerConcern,
   PlayerFocusArea,
   PlayerInjuryRiskReport,
+  PlayerPromise,
   PlayerTrainingFocus,
   PlayerValuation,
   PositionCode,
+  PressConference,
+  PressResolutionResult,
   ScoutingAssignment,
   ScoutingTargetType,
   ShortlistEntry,
@@ -39,6 +55,8 @@ import type {
   StaffRole,
   StandingRow,
   Tactic,
+  TeamMeetingResult,
+  TeamMeetingTone,
   TrainingFocus,
   TrainingIntensity,
   TransferBonusTerms,
@@ -208,6 +226,9 @@ export interface DashboardPayload {
   pendingIntakeCount?: number;
   criticalMedicalCount?: number;
   revealAttributes?: boolean;
+  openConcerns?: number;
+  pendingConferences?: number;
+  openJobs?: number;
 }
 
 export interface GlobalSearchPlayerHit {
@@ -377,6 +398,176 @@ export interface SquadResponse {
 export interface PlayerProfileResponse {
   player: Player;
   club: Club | null;
+  isOwnPlayer?: boolean;
+  revealAttributes?: boolean;
+  concerns?: PlayerConcern[];
+  promises?: PlayerPromise[];
+}
+
+export interface DynamicsConcernRow extends PlayerConcern {
+  playerName: string;
+}
+
+export interface DynamicsPromiseRow extends PlayerPromise {
+  playerName: string;
+}
+
+export interface DynamicsSummaryMetrics {
+  teamCohesion: number;
+  dressingRoomAtmosphere: number;
+  managerialSupport: number;
+}
+
+export interface DynamicsHubResponse extends DynamicsSummaryMetrics {
+  clubId: string;
+  currentDate: string;
+  tierCounts: Record<HierarchyTier, number>;
+  hierarchy: HierarchyEntry[];
+  concerns: DynamicsConcernRow[];
+  promises: DynamicsPromiseRow[];
+  log: DynamicsEvent[];
+  lastTeamMeetingDate: string | null;
+  teamMeetingCooldownDays: number;
+}
+
+export interface PlayerChatOptionsResponse {
+  playerId: string;
+  playerName: string;
+  topic: PlayerChatTopic;
+  options: PlayerChatOption[];
+  cooldownRemainingDays: number;
+  canChat: boolean;
+}
+
+export interface PlayerChatResponse extends PlayerChatResult {
+  summary: DynamicsSummaryMetrics;
+}
+
+export interface TeamMeetingResponse extends TeamMeetingResult {
+  lastTeamMeetingDate: string | null;
+  teamMeetingCooldownDays: number;
+  summaryMetrics: DynamicsSummaryMetrics;
+}
+
+export interface PromiseActionResponse {
+  ok: boolean;
+  promise: PlayerPromise;
+  event: DynamicsEvent;
+  player: {
+    id: string;
+    name: string;
+    morale: number;
+    happiness: number;
+    transferStatus: TransferStatus;
+  };
+  summary: DynamicsSummaryMetrics;
+}
+
+export interface EnrichedPressConference extends PressConference {
+  fixtureDate: string;
+  opponentName: string | null;
+  opponentShortName: string | null;
+  isHome: boolean | null;
+  homeGoals: number | null;
+  awayGoals: number | null;
+}
+
+export interface MediaConferencesResponse {
+  clubId: string;
+  conferences: EnrichedPressConference[];
+  pendingCount: number;
+  mediaHeat: number;
+  delegatePress: boolean;
+}
+
+export interface PressActionResponse extends PressResolutionResult {
+  ok: boolean;
+  mediaHeat: number;
+  boardConfidence: number;
+}
+
+export interface MediaDelegationResponse {
+  ok: boolean;
+  delegation: ClubDelegationSettings & { delegatePress: boolean };
+}
+
+export interface BoardHubResponse {
+  clubId: string;
+  currentDate: string;
+  club: Club;
+  boardConfidence: number;
+  managerState: ManagerPerformanceState;
+  expectations: BoardExpectation[];
+  ffp: FfpSummary;
+  requests: BoardRequest[];
+  costs: Record<BoardRequestType, number>;
+}
+
+export interface BoardRequestActionResponse extends BoardEvaluationResult {
+  ok: boolean;
+  boardConfidence: number;
+  club: Club;
+}
+
+export type ReputationMatch = 'STRONG' | 'STRETCH' | 'LONG_SHOT';
+
+export interface EnrichedVacancy extends JobVacancy {
+  clubName: string;
+  clubShortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  clubReputation: number;
+  stadiumCapacity: number;
+  balanceUsd: number;
+  transferBudgetUsd: number;
+  wageBudgetWeeklyUsd: number;
+  boardConfidence: number;
+  leagueName: string;
+  nationId: string;
+  nationCode: string;
+  nationName: string;
+  isCurrentClub: boolean;
+  reputationMatch: ReputationMatch;
+}
+
+export interface JobsHubResponse {
+  userClubId: string;
+  currentDate: string;
+  managerState: ManagerPerformanceState;
+  managerReputationEstimate: number;
+  vacancies: EnrichedVacancy[];
+  managerHistory: ManagerHistoryEntry[];
+  nations: Nation[];
+  leagues: League[];
+}
+
+export interface JobApplyResponse {
+  ok: boolean;
+  vacancy: EnrichedVacancy;
+  questions: JobInterviewQuestion[];
+}
+
+export interface JobInterviewResponse {
+  ok: boolean;
+  score: number;
+  passed: boolean;
+  feedback: string;
+  vacancy: EnrichedVacancy;
+}
+
+export interface JobAcceptResponse {
+  ok: boolean;
+  userClubId: string;
+  clubSlotKey: string;
+  club: Club;
+  managerState: ManagerPerformanceState;
+  historyEntry: ManagerHistoryEntry | null;
+}
+
+export interface JobResignResponse {
+  ok: boolean;
+  managerState: ManagerPerformanceState;
+  vacancies: EnrichedVacancy[];
 }
 
 export interface ContinueResponse {
@@ -1389,6 +1580,163 @@ export const apiClient = {
     return requestJson(
       `/api/saves/${encodeURIComponent(saveId)}/academy/intake/${encodeURIComponent(intakeId)}/decision`,
       { method: 'POST', body: JSON.stringify({ decision }) },
+    );
+  },
+
+  // --- Milestone 4: Dynamics ---
+  getDynamics(saveId: string): Promise<DynamicsHubResponse> {
+    return requestJson<DynamicsHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/dynamics`,
+    );
+  },
+
+  getPlayerChatOptions(
+    saveId: string,
+    playerId: string,
+    topic: PlayerChatTopic,
+  ): Promise<PlayerChatOptionsResponse> {
+    return requestJson<PlayerChatOptionsResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/dynamics/players/${encodeURIComponent(playerId)}/chat-options?topic=${encodeURIComponent(topic)}`,
+    );
+  },
+
+  conductPlayerChat(
+    saveId: string,
+    playerId: string,
+    body: { topic: PlayerChatTopic; optionId: string },
+  ): Promise<PlayerChatResponse> {
+    return requestJson<PlayerChatResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/dynamics/players/${encodeURIComponent(playerId)}/chat`,
+      { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+
+  holdTeamMeeting(saveId: string, tone: TeamMeetingTone): Promise<TeamMeetingResponse> {
+    return requestJson<TeamMeetingResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/dynamics/team-meeting`,
+      { method: 'POST', body: JSON.stringify({ tone }) },
+    );
+  },
+
+  actOnPromise(
+    saveId: string,
+    promiseId: string,
+    action: 'RETRACT' | 'TRANSFER_LIST',
+  ): Promise<PromiseActionResponse> {
+    return requestJson<PromiseActionResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/dynamics/promises/${encodeURIComponent(promiseId)}/action`,
+      { method: 'POST', body: JSON.stringify({ action }) },
+    );
+  },
+
+  // --- Milestone 4: Media & Press Conferences ---
+  getMediaConferences(saveId: string): Promise<MediaConferencesResponse> {
+    return requestJson<MediaConferencesResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/media/conferences`,
+    );
+  },
+
+  answerPressConference(
+    saveId: string,
+    conferenceId: string,
+    answers: Record<string, string>,
+  ): Promise<PressActionResponse> {
+    return requestJson<PressActionResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/media/conferences/${encodeURIComponent(conferenceId)}/answer`,
+      { method: 'POST', body: JSON.stringify({ answers }) },
+    );
+  },
+
+  delegatePressConference(
+    saveId: string,
+    conferenceId: string,
+  ): Promise<PressActionResponse> {
+    return requestJson<PressActionResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/media/conferences/${encodeURIComponent(conferenceId)}/delegate`,
+      { method: 'POST' },
+    );
+  },
+
+  updateMediaDelegation(
+    saveId: string,
+    delegatePress: boolean,
+  ): Promise<MediaDelegationResponse> {
+    return requestJson<MediaDelegationResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/media/delegation`,
+      { method: 'PUT', body: JSON.stringify({ delegatePress }) },
+    );
+  },
+
+  // --- Milestone 4: Board ---
+  getBoardHub(saveId: string): Promise<BoardHubResponse> {
+    return requestJson<BoardHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/board`,
+    );
+  },
+
+  createBoardRequest(
+    saveId: string,
+    body: { requestType: BoardRequestType; amountUsd?: number; rationale?: string },
+  ): Promise<BoardRequestActionResponse> {
+    return requestJson<BoardRequestActionResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/board/requests`,
+      { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+
+  persuadeBoardRequest(
+    saveId: string,
+    requestId: string,
+  ): Promise<BoardRequestActionResponse> {
+    return requestJson<BoardRequestActionResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/board/requests/${encodeURIComponent(requestId)}/persuade`,
+      { method: 'POST' },
+    );
+  },
+
+  // --- Milestone 4: Job Market ---
+  getJobsHub(
+    saveId: string,
+    filter?: { nationId?: string; tier?: number },
+  ): Promise<JobsHubResponse> {
+    const qs = new URLSearchParams();
+    if (filter?.nationId) qs.set('nationId', filter.nationId);
+    if (filter?.tier !== undefined) qs.set('tier', String(filter.tier));
+    const queryStr = qs.toString();
+    return requestJson<JobsHubResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/jobs${queryStr ? `?${queryStr}` : ''}`,
+    );
+  },
+
+  applyForJob(saveId: string, vacancyId: string): Promise<JobApplyResponse> {
+    return requestJson<JobApplyResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/jobs/${encodeURIComponent(vacancyId)}/apply`,
+      { method: 'POST' },
+    );
+  },
+
+  submitJobInterview(
+    saveId: string,
+    vacancyId: string,
+    answers: Record<string, string>,
+  ): Promise<JobInterviewResponse> {
+    return requestJson<JobInterviewResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/jobs/${encodeURIComponent(vacancyId)}/interview`,
+      { method: 'POST', body: JSON.stringify({ answers }) },
+    );
+  },
+
+  acceptJobOffer(saveId: string, vacancyId: string): Promise<JobAcceptResponse> {
+    return requestJson<JobAcceptResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/jobs/${encodeURIComponent(vacancyId)}/accept`,
+      { method: 'POST' },
+    );
+  },
+
+  resignFromClub(saveId: string): Promise<JobResignResponse> {
+    return requestJson<JobResignResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/jobs/resign`,
+      { method: 'POST' },
     );
   },
 };

@@ -6,6 +6,8 @@ import {
   Binoculars,
   BookmarkPlus,
   BookOpen,
+  Briefcase,
+  Building2,
   Calendar,
   ChevronRight,
   Dumbbell,
@@ -16,6 +18,8 @@ import {
   Landmark,
   LogOut,
   Menu,
+  MessagesSquare,
+  Mic,
   Play,
   Search,
   Shield,
@@ -49,6 +53,11 @@ export interface AppShellProps {
   activeTransferAlertsCount?: number;
   criticalMedicalCount?: number;
   pendingIntakeCount?: number;
+  openConcerns?: number;
+  pendingConferences?: number;
+  openJobs?: number;
+  hasUltimatum?: boolean;
+  onOpenPress?: () => void;
   managerPerformance?: ManagerPerformanceSummary | null;
   transferWindow?: TransferWindowStatus | null;
   activeTab: NavTab;
@@ -76,6 +85,7 @@ interface NavItemConfig {
   icon: typeof Inbox;
   badge?: number;
   highlight?: boolean;
+  alertDot?: boolean;
 }
 
 /**
@@ -95,6 +105,11 @@ export function AppShell({
   activeTransferAlertsCount = 0,
   criticalMedicalCount = 0,
   pendingIntakeCount = 0,
+  openConcerns = 0,
+  pendingConferences = 0,
+  openJobs = 0,
+  hasUltimatum = false,
+  onOpenPress,
   managerPerformance,
   transferWindow,
   activeTab,
@@ -145,6 +160,12 @@ export function AppShell({
     { id: 'squad', label: 'Squad', icon: Users },
     { id: 'tactics', label: 'Tactics', icon: Shield },
     {
+      id: 'dynamics',
+      label: 'Dynamics',
+      icon: MessagesSquare,
+      badge: openConcerns > 0 ? openConcerns : undefined,
+    },
+    {
       id: 'transfers',
       label: 'Transfers',
       icon: ArrowLeftRight,
@@ -166,7 +187,20 @@ export function AppShell({
       icon: GraduationCap,
       badge: pendingIntakeCount > 0 ? pendingIntakeCount : undefined,
     },
+    {
+      id: 'board',
+      label: 'Board',
+      icon: Building2,
+      badge: pendingConferences > 0 ? pendingConferences : undefined,
+      alertDot: hasUltimatum || Boolean(managerPerformance?.ultimatum),
+    },
     { id: 'finances', label: 'Finances', icon: Landmark },
+    {
+      id: 'jobs',
+      label: 'Jobs',
+      icon: Briefcase,
+      badge: openJobs > 0 ? openJobs : undefined,
+    },
     { id: 'competitions', label: 'Competitions', icon: Trophy },
   ];
 
@@ -239,11 +273,20 @@ export function AppShell({
                 />
                 <span>{item.label}</span>
               </span>
-              {item.badge !== undefined ? (
-                <span className="fm-tabular inline-flex min-w-5 items-center justify-center rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-300 border border-emerald-500/40">
-                  {item.badge}
-                </span>
-              ) : null}
+              <span className="flex items-center gap-1.5">
+                {item.alertDot ? (
+                  <span
+                    aria-label="Board alert"
+                    data-testid="board-ultimatum-dot"
+                    className="h-2 w-2 rounded-full bg-rose-500 animate-pulse"
+                  />
+                ) : null}
+                {item.badge !== undefined ? (
+                  <span className="fm-tabular inline-flex min-w-5 items-center justify-center rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-300 border border-emerald-500/40">
+                    {item.badge}
+                  </span>
+                ) : null}
+              </span>
             </button>
           );
         })}
@@ -491,6 +534,20 @@ export function AppShell({
             </div>
 
             <div className="flex items-center gap-2">
+              {onOpenPress && pendingConferences > 0 ? (
+                <button
+                  type="button"
+                  onClick={onOpenPress}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-950/50 px-2.5 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-900/50 transition-colors"
+                >
+                  <Mic className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <span className="hidden sm:inline">Press</span>
+                  <span className="fm-tabular rounded-full bg-sky-500/25 px-1.5 text-[10px] font-bold">
+                    {pendingConferences}
+                  </span>
+                </button>
+              ) : null}
+
               {managerPerformance && managerSeverity ? (
                 <button
                   type="button"
@@ -575,6 +632,33 @@ export function AppShell({
                 className="rounded border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-amber-100 hover:bg-amber-500/35 transition-colors"
               >
                 Open Deal Room
+              </button>
+            </div>
+          ) : null}
+
+          {managerPerformance?.status === 'SACKED' ? (
+            <div
+              role="alert"
+              data-testid="unemployed-recovery-banner"
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-rose-500/50 bg-gradient-to-r from-rose-950/95 via-[#28121b] to-rose-950/95 px-4 py-2 text-xs lg:px-6"
+            >
+              <div className="flex items-center gap-2 text-rose-100">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span className="rounded bg-rose-500/25 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-200 border border-rose-400/40">
+                  {managerPerformance.sackReason === 'RESIGNED' ? 'Resigned' : 'Sacked'}
+                </span>
+                <span className="text-rose-100/95">
+                  {managerPerformance.sackReason === 'RESIGNED'
+                    ? 'You stepped down from your club. Browse open vacancies to start your next spell.'
+                    : 'You are currently without a club. Browse open vacancies to continue your career.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleNavClick('jobs')}
+                className="rounded border border-rose-400/50 bg-rose-500/25 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-rose-100 hover:bg-rose-500/40 transition-colors"
+              >
+                Browse Open Jobs
               </button>
             </div>
           ) : null}
