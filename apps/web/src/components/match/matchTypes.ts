@@ -85,6 +85,7 @@ export type MatchServerMessage =
       homeMomentum: number;
       newEvents: MatchEvent[];
       playerRatings: Record<string, number>;
+      frame?: MatchTickFrame;
     }
   | {
       type: 'commandResult';

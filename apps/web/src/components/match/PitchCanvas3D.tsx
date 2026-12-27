@@ -516,17 +516,30 @@ export function PitchCanvas3D({
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     } catch {
-      setWebglError('WebGL 3D view is unavailable in this browser. Switch back to 2D view.');
-      return;
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: false });
+      } catch {
+        setWebglError('WebGL 3D view is unavailable in this browser. Switch back to 2D view.');
+        return;
+      }
     }
 
     setWebglError(null);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setSize(container.clientWidth || 800, container.clientHeight || 480);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError('WebGL context was lost. Switch back to 2D view or reload.');
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b1220);
@@ -587,9 +600,12 @@ export function PitchCanvas3D({
       const h = container.clientHeight || 480;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
     };
     window.addEventListener('resize', handleResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    resizeObserver?.observe(container);
 
     let rafId = 0;
     const animate = () => {
@@ -642,7 +658,7 @@ export function PitchCanvas3D({
           }
 
           // Stride swing driven by velocity
-          if (isPlayingRef.current && speedMag > 0.4) {
+          if ((isPlayingRef.current || speedMag > 0.45) && speedMag > 0.4) {
             const phaseAng = now * 0.015 * Math.min(2.2, 0.7 + speedMag * 0.18);
             const swing = Math.sin(phaseAng) * Math.min(0.65, speedMag * 0.08);
             rig.leftLeg.rotation.x = swing;
@@ -677,6 +693,8 @@ export function PitchCanvas3D({
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.dispose();
     };
   }, []);

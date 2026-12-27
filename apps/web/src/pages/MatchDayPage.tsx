@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   HighlightMode,
   LiveMatchSnapshot,
@@ -46,6 +46,39 @@ import {
 const LazyPitchCanvas3D = lazy(() =>
   import('../components/match/PitchCanvas3D.js').then((mod) => ({ default: mod.PitchCanvas3D })),
 );
+
+class Match3DErrorBoundary extends Component<
+  { children: ReactNode; onFallback2D: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          data-testid="pitch-3d-error"
+          className="flex aspect-[16/10] w-full flex-col items-center justify-center gap-3 rounded-lg border border-[#243045] bg-[#0c121e] p-6 text-center text-xs text-slate-300"
+        >
+          <span>3D Broadcast view encountered a rendering error.</span>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false });
+              this.props.onFallback2D();
+            }}
+            className="rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
+          >
+            Switch to 2D Pitch
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 import {
   buildMatchWsUrl,
   formatEventClock,
@@ -583,6 +616,10 @@ export function MatchDayPage({
 
           case 'pulse': {
             phaseRef.current = msg.phase;
+            if (msg.frame) {
+              setLatestFrame(msg.frame);
+              lastOwnerIdRef.current = msg.frame.ball.ownerPlayerId;
+            }
             setMinute(msg.minute);
             setAddedTime(msg.addedTime);
             setPhase(msg.phase);
@@ -1095,26 +1132,28 @@ export function MatchDayPage({
           </div>
 
           {viewMode === '3d' ? (
-            <Suspense
-              fallback={
-                <div className="flex aspect-[16/10] w-full items-center justify-center rounded-lg border border-[#243045] bg-[#0c121e] text-xs text-slate-400">
-                  Loading 3D Broadcast Stadium...
-                </div>
-              }
-            >
-              <LazyPitchCanvas3D
-                latestFrame={latestFrame}
-                homeClub={clubMeta.homeClub}
-                awayClub={clubMeta.awayClub}
-                events={events}
-                isPlaying={isPlaying}
-                speed={speed}
-                highlightMode={highlightMode}
-                highlightActive={highlightActive}
-                phase={phase}
-                cameraMode={cameraMode}
-              />
-            </Suspense>
+            <Match3DErrorBoundary onFallback2D={() => setViewMode('2d')}>
+              <Suspense
+                fallback={
+                  <div className="flex aspect-[16/10] w-full items-center justify-center rounded-lg border border-[#243045] bg-[#0c121e] text-xs text-slate-400">
+                    Loading 3D Broadcast Stadium...
+                  </div>
+                }
+              >
+                <LazyPitchCanvas3D
+                  latestFrame={latestFrame}
+                  homeClub={clubMeta.homeClub}
+                  awayClub={clubMeta.awayClub}
+                  events={events}
+                  isPlaying={isPlaying}
+                  speed={speed}
+                  highlightMode={highlightMode}
+                  highlightActive={highlightActive}
+                  phase={phase}
+                  cameraMode={cameraMode}
+                />
+              </Suspense>
+            </Match3DErrorBoundary>
           ) : (
             <PitchCanvas
               latestFrame={latestFrame}

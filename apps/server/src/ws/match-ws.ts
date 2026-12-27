@@ -105,6 +105,7 @@ export type MatchServerMessage =
       homeMomentum: number;
       newEvents: MatchEvent[];
       playerRatings: Record<string, number>;
+      frame?: MatchTickFrame;
     }
   | {
       type: 'commandResult';
@@ -310,6 +311,10 @@ function getTurboChunkConfig(speed: 1 | 2 | 4 | 8, mode: HighlightMode): { ticks
 
 function getFrameDelayMs(speed: 1 | 2 | 4 | 8): number {
   return Math.max(12, Math.floor(100 / speed));
+}
+
+function getHighlightFrameDelayMs(speed: 1 | 2 | 4 | 8): number {
+  return Math.max(45, Math.floor(100 / Math.min(speed, 2)));
 }
 
 function sendJson(socket: WebSocket, payload: MatchServerMessage): void {
@@ -936,7 +941,7 @@ export class MatchHub {
         this.broadcastState(entry, false);
       }
 
-      this.scheduleNextStep(entry, getFrameDelayMs(entry.speed));
+      this.scheduleNextStep(entry, getHighlightFrameDelayMs(entry.speed));
       return;
     }
 
@@ -982,7 +987,7 @@ export class MatchHub {
         this.broadcastState(entry, false);
       }
 
-      this.scheduleNextStep(entry, getFrameDelayMs(entry.speed));
+      this.scheduleNextStep(entry, getHighlightFrameDelayMs(entry.speed));
       return;
     }
 
@@ -1062,6 +1067,7 @@ export class MatchHub {
         homeMomentum: latestFrame.homeMomentum,
         newEvents: collectedEvents,
         playerRatings: entry.session.getSnapshot().playerRatings,
+        frame: latestFrame,
       });
       entry.lastPulsedTick = latestFrame.tick;
 

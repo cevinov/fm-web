@@ -550,9 +550,11 @@ describe('Live Match WebSocket Host & Static SPA Hosting', () => {
         type: string;
         tick: number;
         stats: { home: unknown; away: unknown };
+        frame?: { players: unknown[]; tick: number };
       }>(ws, (m) => m.type === 'pulse');
       expect(pulseMsg.tick).toBeGreaterThan(fullFrame.frame.tick);
       expect(pulseMsg.stats.home).toBeDefined();
+      expect(pulseMsg.frame?.players).toHaveLength(22);
 
       // 3. Extended mode advances via pulse then replays 5s buffered frames when incident occurs
       ws.send(JSON.stringify({ type: 'setHighlightMode', mode: 'extended' }));
