@@ -532,8 +532,9 @@ export function estimateMarketValueUsd(ca: number, pa: number, age: number, rng:
 export function estimateWeeklyWageUsd(ca: number, clubReputation: number, rng: SeededRng): number {
   const tierFactor = 0.45 + Math.pow(Math.max(0, clubReputation - 3500) / 6000, 1.45) * 1.45;
   const raw = Math.pow(Math.max(0.1, ca - 45) / 145, 2.85) * 210_000 * tierFactor;
-  const clamped = Math.max(1_500, raw * rng.float(0.85, 1.15));
-  return Math.round(clamped / 500) * 500;
+  const floor = clubReputation < 4200 ? 750 : 1_500;
+  const clamped = Math.max(floor, raw * rng.float(0.85, 1.15));
+  return Math.round(clamped / 250) * 250;
 }
 
 function generateFacilities(reputation: number, rng: SeededRng): ClubFacilities {
@@ -597,7 +598,11 @@ function generateStaffForClub(
       levelOfDiscipline: r(1.0),
     };
 
-    const wageWeeklyUsd = Math.round(Math.max(1_000, (4000 + norm * 32_000) * rng.float(0.75, 1.25)) / 250) * 250;
+    const staffBaseWage =
+      clubReputation < 4200
+        ? 1_250 + Math.max(0, (clubReputation - 3000) / 1200) * 2_750
+        : 4_000 + norm * 32_000;
+    const wageWeeklyUsd = Math.round(Math.max(1_000, staffBaseWage * rng.float(0.75, 1.25)) / 250) * 250;
 
     return {
       id: `staff-${clubId}-${idx + 1}`,
@@ -1005,6 +1010,10 @@ export function createInitialBoardExpectations(
           targetValue = 'MID_TABLE';
           targetMaxPosition = Math.min(relegationCutoff - 1, Math.ceil(teamCount * 0.75));
           importance = 'IMPORTANT';
+        } else if (league.relegationSpots === 0) {
+          targetValue = 'RESPECTABLE_FINISH';
+          targetMaxPosition = Math.max(midTableCutoff, Math.ceil(teamCount * 0.85));
+          importance = 'IMPORTANT';
         } else {
           targetValue = 'AVOID_RELEGATION';
           targetMaxPosition = relegationCutoff;
@@ -1028,6 +1037,10 @@ export function createInitialBoardExpectations(
         } else if (rank <= midTableCutoff) {
           targetValue = 'MID_TABLE';
           targetMaxPosition = Math.min(relegationCutoff - 1, Math.ceil(teamCount * 0.78));
+          importance = 'IMPORTANT';
+        } else if (league.relegationSpots === 0) {
+          targetValue = 'RESPECTABLE_FINISH';
+          targetMaxPosition = Math.max(midTableCutoff, Math.ceil(teamCount * 0.85));
           importance = 'IMPORTANT';
         } else {
           targetValue = 'AVOID_RELEGATION';

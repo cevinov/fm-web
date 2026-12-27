@@ -53,7 +53,7 @@ export function SaveManagerPage() {
   const [worldError, setWorldError] = useState<string | null>(null);
 
   const [selectedNationId, setSelectedNationId] = useState<string>('');
-  const [selectedTier, setSelectedTier] = useState<1 | 2>(1);
+  const [selectedTier, setSelectedTier] = useState<number>(1);
   const [selectedClubSlotKey, setSelectedClubSlotKey] = useState<string>('');
 
   const [managerName, setManagerName] = useState<string>(auth.username || 'Manager');
@@ -434,21 +434,30 @@ export function SaveManagerPage() {
                   })}
                 </div>
 
-                <div className="inline-flex rounded-md border border-[#26334a] bg-[#0d121c] p-0.5">
-                  {([1, 2] as const).map((tier) => (
-                    <button
-                      key={tier}
-                      type="button"
-                      onClick={() => setSelectedTier(tier)}
-                      className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
-                        selectedTier === tier
-                          ? 'bg-[#1f2c42] text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {tier === 1 ? '1st Division' : '2nd Division'}
-                    </button>
-                  ))}
+                <div className="inline-flex flex-wrap rounded-md border border-[#26334a] bg-[#0d121c] p-0.5">
+                  {(worldPreview?.leagues ?? [])
+                    .filter((l) => l.nationId === selectedNationId)
+                    .sort((a, b) => a.tier - b.tier)
+                    .map((lg) => (
+                      <button
+                        key={lg.id}
+                        type="button"
+                        onClick={() => setSelectedTier(lg.tier)}
+                        className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
+                          (activeLeague?.tier ?? selectedTier) === lg.tier
+                            ? 'bg-[#1f2c42] text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {lg.tier === 1
+                          ? '1st Division'
+                          : lg.tier === 2
+                            ? '2nd Division'
+                            : lg.tier === 3
+                              ? '3rd Division'
+                              : `${lg.tier}th Division`}
+                      </button>
+                    ))}
                 </div>
               </div>
 

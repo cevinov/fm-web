@@ -78,18 +78,25 @@ export function CompetitionsPage() {
   );
 
   const activeNationId = activeLeague?.nationId ?? nations[0]?.id ?? '';
-  const activeTier: 1 | 2 = activeLeague?.tier ?? 1;
+  const activeTier: number = activeLeague?.tier ?? 1;
+  const nationLeagues = useMemo(
+    () =>
+      leagues
+        .filter((l) => l.nationId === activeNationId)
+        .sort((a, b) => a.tier - b.tier),
+    [leagues, activeNationId],
+  );
 
   const handleSelectNation = (nationId: string) => {
     const match =
       leagues.find((l) => l.nationId === nationId && l.tier === activeTier) ??
-      leagues.find((l) => l.nationId === nationId);
+      leagues.filter((l) => l.nationId === nationId).sort((a, b) => a.tier - b.tier)[0];
     if (match) {
       void selectLeague(match.id);
     }
   };
 
-  const handleSelectTier = (tier: 1 | 2) => {
+  const handleSelectTier = (tier: number) => {
     const match = leagues.find((l) => l.nationId === activeNationId && l.tier === tier);
     if (match) {
       void selectLeague(match.id);
@@ -154,19 +161,25 @@ export function CompetitionsPage() {
             ) : null}
           </div>
 
-          <div className="inline-flex rounded-md border border-[#27354d] bg-[#0b0f17] p-0.5">
-            {([1, 2] as const).map((tier) => (
+          <div className="inline-flex flex-wrap rounded-md border border-[#27354d] bg-[#0b0f17] p-0.5">
+            {nationLeagues.map((lg) => (
               <button
-                key={tier}
+                key={lg.id}
                 type="button"
-                onClick={() => handleSelectTier(tier)}
+                onClick={() => handleSelectTier(lg.tier)}
                 className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
-                  activeTier === tier
+                  activeTier === lg.tier
                     ? 'bg-emerald-600 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {tier === 1 ? '1st Division' : '2nd Division'}
+                {lg.tier === 1
+                  ? '1st Division'
+                  : lg.tier === 2
+                    ? '2nd Division'
+                    : lg.tier === 3
+                      ? '3rd Division'
+                      : `${lg.tier}th Division`}
               </button>
             ))}
           </div>

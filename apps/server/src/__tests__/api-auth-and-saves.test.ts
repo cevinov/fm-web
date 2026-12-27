@@ -296,7 +296,7 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
         headers: { cookie },
       });
       expect(compsList.statusCode).toBe(200);
-      expect(compsList.json().leagues).toHaveLength(10);
+      expect(compsList.json().leagues).toHaveLength(13);
 
       const compRes = await app.inject({
         method: 'GET',
@@ -473,8 +473,8 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
         headers: { cookie },
       });
       expect(worldClubs.statusCode).toBe(200);
-      expect(worldClubs.json().leagues).toHaveLength(10);
-      expect(worldClubs.json().clubs).toHaveLength(198);
+      expect(worldClubs.json().leagues).toHaveLength(13);
+      expect(worldClubs.json().clubs).toHaveLength(266);
       const chelseaClub = worldClubs.json().clubs.find((c: { slotKey: string }) => c.slotKey === 'eng-t1-01');
       expect(chelseaClub.name).toBe('Chelsea FC');
 

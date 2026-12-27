@@ -521,82 +521,100 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
 
   for (let nationIdx = 0; nationIdx < world.nations.length; nationIdx++) {
     const nation = world.nations[nationIdx];
-    const t1 = world.leagues.find((l) => l.nationId === nation.id && l.tier === 1);
-    const t2 = world.leagues.find((l) => l.nationId === nation.id && l.tier === 2);
-    if (!t1 || !t2) continue;
+    const nationLeagues = world.leagues
+      .filter((l) => l.nationId === nation.id)
+      .sort((a, b) => a.tier - b.tier);
+    if (nationLeagues.length === 0) continue;
 
-    const t1Ids = clubs.filter((c) => c.leagueId === t1.id && !c.isOuterWorld).map((c) => c.id);
-    const t2Ids = clubs.filter((c) => c.leagueId === t2.id && !c.isOuterWorld).map((c) => c.id);
+    // Precompute standings & winners for every tier in this nation
+    const tablesByLeagueId = new Map<string, StandingRow[]>();
+    for (const lg of nationLeagues) {
+      const lgIds = clubs.filter((c) => c.leagueId === lg.id && !c.isOuterWorld).map((c) => c.id);
+      const table = computeLeagueTable(lg.id, lgIds, world.fixtures, { clubs, league: lg });
+      tablesByLeagueId.set(lg.id, table);
+      standingsByLeague.set(lg.id, table);
+      if (table.length > 0) leagueWinners[lg.id] = table[0].clubId;
+    }
 
-    const t1Table = computeLeagueTable(t1.id, t1Ids, world.fixtures, { clubs, league: t1 });
-    const t2Table = computeLeagueTable(t2.id, t2Ids, world.fixtures, { clubs, league: t2 });
-    standingsByLeague.set(t1.id, t1Table);
-    standingsByLeague.set(t2.id, t2Table);
+    // Collect swaps across all adjacent tier boundaries (1↔2, 2↔3, 3↔4) before mutating club.leagueId
+    const swaps: Array<{ clubId: string; fromLeagueId: string; toLeagueId: string; kind: 'PROM' | 'REL' }> = [];
 
-    if (t1Table.length > 0) leagueWinners[t1.id] = t1Table[0].clubId;
-    if (t2Table.length > 0) leagueWinners[t2.id] = t2Table[0].clubId;
+    for (let tierIdx = 0; tierIdx < nationLeagues.length - 1; tierIdx++) {
+      const upper = nationLeagues[tierIdx];
+      const lower = nationLeagues[tierIdx + 1];
+      const upperTable = tablesByLeagueId.get(upper.id) ?? [];
+      const lowerTable = tablesByLeagueId.get(lower.id) ?? [];
 
-    const directRel = t1Table.slice(Math.max(0, t1Table.length - t1.relegationSpots)).map((r) => r.clubId);
-    const directProm = t2Table.slice(0, t2.promotionSpots).map((r) => r.clubId);
+      const directRel = upperTable
+        .slice(Math.max(0, upperTable.length - upper.relegationSpots))
+        .map((r) => r.clubId);
+      const directProm = lowerTable.slice(0, lower.promotionSpots).map((r) => r.clubId);
 
-    const promotedSet = new Set<string>(directProm);
-    const relegatedSet = new Set<string>(directRel);
+      const promotedSet = new Set<string>(directProm);
+      const relegatedSet = new Set<string>(directRel);
 
-    const t2PoContenders = t2Table
-      .slice(t2.promotionSpots, t2.promotionSpots + t2.promotionPlayoffSpots)
-      .map((r) => r.clubId);
+      const lowerPoContenders = lowerTable
+        .slice(lower.promotionSpots, lower.promotionSpots + lower.promotionPlayoffSpots)
+        .map((r) => r.clubId);
 
-    if (t1.relegationPlayoffSpots === 0 && t2PoContenders.length > 0) {
-      const poWinner = resolveTier2PromotionPlayoffWinner(
-        nation.code,
-        t2PoContenders,
-        clubsById,
-        playersByClub,
-        world.tactics,
-        rng.fork(hashNationSalt(nation.code, nationIdx, 100)),
-      );
-      promotedSet.add(poWinner);
-    } else if (t1.relegationPlayoffSpots >= 1 && t2PoContenders.length > 0) {
-      const t1PoIdx = t1Table.length - t1.relegationSpots - 1;
-      const t1DefenderId = t1PoIdx >= 0 ? t1Table[t1PoIdx].clubId : null;
-      const t2ChallengerId = resolveTier2PromotionPlayoffWinner(
-        nation.code,
-        t2PoContenders,
-        clubsById,
-        playersByClub,
-        world.tactics,
-        rng.fork(hashNationSalt(nation.code, nationIdx, 200)),
-      );
-      if (t1DefenderId && t2ChallengerId) {
-        const tieWinner = playKnockoutTie(
-          `relpo-${nation.code}`,
-          t1DefenderId,
-          t2ChallengerId,
-          true,
+      // Keep exact fork salt offsets (100/200/300) for tier 1↔2 boundary, shifted uniquely by tierIdx*1000 for lower tiers
+      const saltBase = tierIdx * 1000;
+
+      if (upper.relegationPlayoffSpots === 0 && lowerPoContenders.length > 0) {
+        const poWinner = resolveTier2PromotionPlayoffWinner(
+          nation.code,
+          lowerPoContenders,
           clubsById,
           playersByClub,
           world.tactics,
-          rng.fork(hashNationSalt(nation.code, nationIdx, 300)),
+          rng.fork(hashNationSalt(nation.code, nationIdx, saltBase + 100)),
         );
-        if (tieWinner === t2ChallengerId) {
-          promotedSet.add(t2ChallengerId);
-          relegatedSet.add(t1DefenderId);
+        promotedSet.add(poWinner);
+      } else if (upper.relegationPlayoffSpots >= 1 && lowerPoContenders.length > 0) {
+        const upperPoIdx = upperTable.length - upper.relegationSpots - 1;
+        const defenderId = upperPoIdx >= 0 ? upperTable[upperPoIdx].clubId : null;
+        const challengerId = resolveTier2PromotionPlayoffWinner(
+          nation.code,
+          lowerPoContenders,
+          clubsById,
+          playersByClub,
+          world.tactics,
+          rng.fork(hashNationSalt(nation.code, nationIdx, saltBase + 200)),
+        );
+        if (defenderId && challengerId) {
+          const tieWinner = playKnockoutTie(
+            `relpo-${nation.code}-t${upper.tier}`,
+            defenderId,
+            challengerId,
+            true,
+            clubsById,
+            playersByClub,
+            world.tactics,
+            rng.fork(hashNationSalt(nation.code, nationIdx, saltBase + 300)),
+          );
+          if (tieWinner === challengerId) {
+            promotedSet.add(challengerId);
+            relegatedSet.add(defenderId);
+          }
         }
+      }
+
+      for (const clubId of promotedSet) {
+        swaps.push({ clubId, fromLeagueId: lower.id, toLeagueId: upper.id, kind: 'PROM' });
+      }
+      for (const clubId of relegatedSet) {
+        swaps.push({ clubId, fromLeagueId: upper.id, toLeagueId: lower.id, kind: 'REL' });
       }
     }
 
-    for (const clubId of promotedSet) {
-      const club = clubsById.get(clubId);
-      if (club) {
-        club.leagueId = t1.id;
-        promotions.push({ clubId, fromLeagueId: t2.id, toLeagueId: t1.id });
-      }
-    }
-    for (const clubId of relegatedSet) {
-      const club = clubsById.get(clubId);
-      if (club) {
-        club.leagueId = t2.id;
-        relegations.push({ clubId, fromLeagueId: t1.id, toLeagueId: t2.id });
+    for (const s of swaps) {
+      const club = clubsById.get(s.clubId);
+      if (!club) continue;
+      club.leagueId = s.toLeagueId;
+      if (s.kind === 'PROM') {
+        promotions.push({ clubId: s.clubId, fromLeagueId: s.fromLeagueId, toLeagueId: s.toLeagueId });
+      } else {
+        relegations.push({ clubId: s.clubId, fromLeagueId: s.fromLeagueId, toLeagueId: s.toLeagueId });
       }
     }
   }
@@ -803,15 +821,19 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
   const leagueTierById = new Map(nextWorld.leagues.map((l) => [l.id, l.tier]));
   for (const club of nextWorld.clubs) {
     if (club.isOuterWorld) continue;
-    const tier = leagueTierById.get(club.leagueId) ?? (club.reputation >= 7000 ? 1 : 2);
-    const repNorm = Math.max(0, Math.min(1, (club.reputation - 4000) / 5200));
+    const tier = leagueTierById.get(club.leagueId) ?? (club.reputation >= 7000 ? 1 : club.reputation >= 5200 ? 2 : 3);
+    const repNorm = Math.max(0, Math.min(1, (club.reputation - 3000) / 6200));
     const committedWages = computeClubWeeklyWageCommitUsd(nextWorld, club.id);
     const baseWageRaw =
-      tier === 1
+      tier <= 1
         ? Math.max(450_000, 400_000 + Math.pow(repNorm, 1.85) * 3_200_000)
-        : Math.max(100_000, 90_000 + Math.pow(repNorm, 1.6) * 450_000);
+        : tier === 2
+          ? Math.max(100_000, 90_000 + Math.pow(repNorm, 1.6) * 450_000)
+          : tier === 3
+            ? Math.max(45_000, 40_000 + Math.pow(repNorm, 1.4) * 140_000)
+            : Math.max(25_000, 22_000 + Math.pow(repNorm, 1.3) * 65_000);
     const baseWageBudget = Math.round(baseWageRaw / 1_000) * 1_000;
-    const headroomMult = club.balanceUsd >= 0 ? (tier === 1 ? 1.15 : 1.08) : 1.02;
+    const headroomMult = club.balanceUsd >= 0 ? (tier <= 1 ? 1.15 : tier === 2 ? 1.08 : 1.06) : 1.02;
     const headroomWageBudget = Math.round((committedWages * headroomMult) / 1_000) * 1_000;
     club.wageBudgetWeeklyUsd = Math.max(committedWages, baseWageBudget, headroomWageBudget);
   }
