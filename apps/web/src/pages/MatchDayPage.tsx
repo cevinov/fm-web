@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   HighlightMode,
   LiveMatchSnapshot,
@@ -38,6 +38,14 @@ import {
 } from '../components/match/MatchPanels.js';
 import { MomentumChart } from '../components/match/MomentumChart.js';
 import { PitchCanvas } from '../components/match/PitchCanvas.js';
+import {
+  MATCH_3D_CAMERAS,
+  type Match3DCameraMode,
+} from '../components/match/match3dTypes.js';
+
+const LazyPitchCanvas3D = lazy(() =>
+  import('../components/match/PitchCanvas3D.js').then((mod) => ({ default: mod.PitchCanvas3D })),
+);
 import {
   buildMatchWsUrl,
   formatEventClock,
@@ -378,6 +386,8 @@ export function MatchDayPage({
 
   const [commentaryFilter, setCommentaryFilter] = useState<CommentaryFilter>('ALL');
   const [sideTab, setSideTab] = useState<SidePanelTab>('stats');
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [cameraMode, setCameraMode] = useState<Match3DCameraMode>('broadcast');
   const [soundMuted, setSoundMuted] = useState(true);
   const [preMatchTalkHandled, setPreMatchTalkHandled] = useState(false);
   const [halfTimeTalkHandled, setHalfTimeTalkHandled] = useState(false);
@@ -1030,17 +1040,94 @@ export function MatchDayPage({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Left / Center Broadcast Column */}
         <div className="xl:col-span-7 space-y-3">
-          <PitchCanvas
-            latestFrame={latestFrame}
-            homeClub={clubMeta.homeClub}
-            awayClub={clubMeta.awayClub}
-            events={events}
-            isPlaying={isPlaying}
-            speed={speed}
-            highlightMode={highlightMode}
-            highlightActive={highlightActive}
-            phase={phase}
-          />
+          {/* 2D / 3D Match View Switcher & Camera Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#243045] bg-[#0e1420] px-3 py-2 text-xs">
+            <div className="inline-flex rounded-md border border-[#2b3952] bg-[#090d14] p-0.5" role="group" aria-label="Match view mode">
+              <button
+                type="button"
+                onClick={() => setViewMode('2d')}
+                aria-pressed={viewMode === '2d'}
+                className={`rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  viewMode === '2d'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                2D Pitch
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('3d')}
+                aria-pressed={viewMode === '3d'}
+                className={`rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  viewMode === '3d'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                3D Broadcast
+              </button>
+            </div>
+
+            {viewMode === '3d' ? (
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="3D camera angle">
+                {MATCH_3D_CAMERAS.map((cam) => (
+                  <button
+                    key={cam.id}
+                    type="button"
+                    onClick={() => setCameraMode(cam.id)}
+                    aria-pressed={cameraMode === cam.id}
+                    className={`rounded border px-2 py-1 text-[10px] font-semibold uppercase tracking-wide transition-colors ${
+                      cameraMode === cam.id
+                        ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200'
+                        : 'border-[#243045] bg-[#131b2b] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {cam.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="text-[11px] text-slate-500">
+                Fast tactical 2D default — switch to 3D Broadcast anytime
+              </span>
+            )}
+          </div>
+
+          {viewMode === '3d' ? (
+            <Suspense
+              fallback={
+                <div className="flex aspect-[16/10] w-full items-center justify-center rounded-lg border border-[#243045] bg-[#0c121e] text-xs text-slate-400">
+                  Loading 3D Broadcast Stadium...
+                </div>
+              }
+            >
+              <LazyPitchCanvas3D
+                latestFrame={latestFrame}
+                homeClub={clubMeta.homeClub}
+                awayClub={clubMeta.awayClub}
+                events={events}
+                isPlaying={isPlaying}
+                speed={speed}
+                highlightMode={highlightMode}
+                highlightActive={highlightActive}
+                phase={phase}
+                cameraMode={cameraMode}
+              />
+            </Suspense>
+          ) : (
+            <PitchCanvas
+              latestFrame={latestFrame}
+              homeClub={clubMeta.homeClub}
+              awayClub={clubMeta.awayClub}
+              events={events}
+              isPlaying={isPlaying}
+              speed={speed}
+              highlightMode={highlightMode}
+              highlightActive={highlightActive}
+              phase={phase}
+            />
+          )}
 
           {/* Dramatic Pinned Latest Headline */}
           {pinnedHeadline ? (
