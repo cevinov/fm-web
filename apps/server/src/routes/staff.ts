@@ -42,6 +42,7 @@ const delegationSchema = z.object({
   delegateTraining: z.boolean().optional(),
   delegateScouting: z.boolean().optional(),
   delegateU21: z.boolean().optional(),
+  delegatePress: z.boolean().optional(),
 });
 
 /**
@@ -103,7 +104,10 @@ export function registerStaffRoutes(
       staffSummary: club.staffSummary,
       coachingMatrix,
       coachingAssignments,
-      delegation,
+      delegation: {
+        ...delegation,
+        delegatePress: Boolean(delegation.delegatePress),
+      },
       market,
       wageBudgetWeeklyUsd: club.wageBudgetWeeklyUsd,
       committedWagesWeeklyUsd,
@@ -187,6 +191,9 @@ export function registerStaffRoutes(
       }
       if (parsed.data.delegateU21 !== undefined) {
         entry.delegateU21 = parsed.data.delegateU21;
+      }
+      if (parsed.data.delegatePress !== undefined) {
+        entry.delegatePress = parsed.data.delegatePress;
       }
       persistWorldChanges(config.dataDir, safeSaveId, world);
       return { ok: true, delegation: entry };

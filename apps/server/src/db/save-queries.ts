@@ -135,6 +135,9 @@ export interface DashboardPayload {
   availableTakeoverClubs: Club[];
   pendingIntakeCount: number;
   criticalMedicalCount: number;
+  openConcerns: number;
+  pendingConferences: number;
+  openJobs: number;
   revealAttributes: boolean;
 }
 
@@ -327,6 +330,27 @@ export function getDashboardData(
       .get(club.id) as { cnt: number };
     const pendingIntakeCount = pendingIntakeRow?.cnt ?? 0;
 
+    const openConcernsRow = sqlite
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM player_concerns WHERE club_id = ? AND status IN ('OPEN', 'ESCALATED')`,
+      )
+      .get(club.id) as { cnt: number };
+    const openConcerns = openConcernsRow?.cnt ?? 0;
+
+    const pendingConferencesRow = sqlite
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM press_conferences WHERE club_id = ? AND status = 'PENDING'`,
+      )
+      .get(club.id) as { cnt: number };
+    const pendingConferences = pendingConferencesRow?.cnt ?? 0;
+
+    const openJobsRow = sqlite
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM job_vacancies WHERE status IN ('OPEN', 'APPLIED', 'INTERVIEWING', 'OFFERED')`,
+      )
+      .get() as { cnt: number };
+    const openJobs = openJobsRow?.cnt ?? 0;
+
     const tacticRow = sqlite
       .prepare(
         `SELECT tactic_key, id, club_id, name, formation, mentality,
@@ -517,6 +541,9 @@ export function getDashboardData(
       availableTakeoverClubs,
       pendingIntakeCount,
       criticalMedicalCount,
+      openConcerns,
+      pendingConferences,
+      openJobs,
       revealAttributes: meta.reveal_attributes === 1,
     };
   } finally {

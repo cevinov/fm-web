@@ -11,8 +11,12 @@ import { openMetaDb, type MetaDb } from './db/meta-db.js';
 import { InvalidIdError } from './db/paths.js';
 import { closeSaveDbHandles } from './db/save-db.js';
 import { registerAcademyRoutes } from './routes/academy.js';
+import { registerBoardRoutes } from './routes/board.js';
+import { registerDynamicsRoutes } from './routes/dynamics.js';
 import { registerFinanceRoutes } from './routes/finances.js';
 import { registerGameRoutes } from './routes/game.js';
+import { registerJobRoutes } from './routes/jobs.js';
+import { registerMediaRoutes } from './routes/media.js';
 import { registerPackRoutes } from './routes/packs.js';
 import { registerSaveRoutes } from './routes/saves.js';
 import { registerScoutingRoutes } from './routes/scouting.js';
@@ -119,6 +123,12 @@ export async function buildApp(
   registerScoutingRoutes(app, metaDb, config);
   registerTrainingMedicalRoutes(app, metaDb, config);
   registerAcademyRoutes(app, metaDb, config);
+  registerDynamicsRoutes(app, metaDb, config);
+  registerMediaRoutes(app, metaDb, config);
+  registerBoardRoutes(app, metaDb, config);
+  registerJobRoutes(app, metaDb, config, {
+    onSaveMutated: (saveId) => matchHub.evictSave(saveId),
+  });
 
   const webDistDir = config.webDistDir;
   if (webDistDir && fs.existsSync(webDistDir) && fs.statSync(webDistDir).isDirectory()) {

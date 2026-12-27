@@ -3,6 +3,9 @@ import type {
   AgreedPlayingTime,
   BoardExpectation,
   BoardExpectationStatus,
+  BoardRequest,
+  BoardRequestStatus,
+  BoardRequestType,
   Club,
   ClubDelegationSettings,
   ClubFacilities,
@@ -14,31 +17,49 @@ import type {
   ContractNegotiationType,
   ContractTermsProposal,
   DevelopmentLogEntry,
+  DynamicsEvent,
+  DynamicsEventType,
   FinanceCategory,
   FinanceLedgerEntry,
   Fixture,
   InboxCategory,
   InboxMessage,
   InstallmentSchedule,
+  JobInterviewQuestion,
+  JobVacancy,
+  JobVacancyStatus,
   KnockSeverity,
   League,
+  ManagerHistoryEntry,
+  ManagerHistoryReason,
   Nation,
   NegotiationLogEntry,
   PendingTransfer,
   PendingTransferLoanTerms,
   Player,
   PlayerCareerStats,
+  PlayerConcern,
+  PlayerConcernSeverity,
+  PlayerConcernStatus,
+  PlayerConcernType,
   PlayerFocusArea,
   PlayerGkAttrs,
   PlayerHiddenAttrs,
   PlayerLoanInfo,
   PlayerMentalAttrs,
   PlayerPhysicalAttrs,
+  PlayerPromise,
+  PlayerPromiseStatus,
+  PlayerPromiseType,
   PlayerSeasonStats,
   PlayerTechnicalAttrs,
   PlayerTrainingFocus,
   PositionCode,
   PreferredFoot,
+  PressConference,
+  PressConferenceKind,
+  PressConferenceStatus,
+  PressQuestion,
   ScoutingAssignment,
   ScoutingAssignmentStatus,
   ScoutingKnowledgeEntry,
@@ -825,6 +846,101 @@ export interface ClubDelegationRowRecord {
   delegate_training: number;
   delegate_scouting: number;
   delegate_u21: number;
+  delegate_press?: number | null;
+}
+
+export interface PlayerPromiseRowRecord {
+  id: string;
+  club_id: string;
+  player_id: string;
+  promise_type: string;
+  description: string;
+  target_date: string;
+  status: string;
+  created_date: string;
+  updated_at: number;
+}
+
+export interface PlayerConcernRowRecord {
+  id: string;
+  club_id: string;
+  player_id: string;
+  concern_type: string;
+  severity: string;
+  summary: string;
+  created_date: string;
+  status: string;
+  last_chat_date: string | null;
+  updated_at: number;
+}
+
+export interface DynamicsLogRowRecord {
+  id: string;
+  club_id: string;
+  date: string;
+  event_type: string;
+  actor_id: string | null;
+  summary: string;
+  morale_delta: number;
+  atmosphere_delta: number;
+}
+
+export interface PressConferenceRowRecord {
+  id: string;
+  club_id: string;
+  fixture_id: string;
+  kind: string;
+  status: string;
+  questions_json: string;
+  answers_json: string;
+  delegated: number;
+  summary: string | null;
+  created_date: string;
+  completed_date: string | null;
+}
+
+export interface BoardRequestRowRecord {
+  id: string;
+  club_id: string;
+  request_type: string;
+  status: string;
+  cost_usd: number;
+  amount_usd: number | null;
+  payload_json: string | null;
+  rationale: string;
+  response_message: string;
+  persuaded: number;
+  requested_date: string;
+  target_date: string | null;
+  completed_date: string | null;
+}
+
+export interface JobVacancyRowRecord {
+  id: string;
+  club_id: string;
+  league_id: string;
+  tier: number;
+  min_reputation: number;
+  reason: string;
+  posted_date: string;
+  status: string;
+  interview_json: string | null;
+  offer_date: string | null;
+  offer_expires_date: string | null;
+}
+
+export interface ManagerHistoryRowRecord {
+  id: string;
+  club_id: string;
+  club_name: string;
+  league_id: string;
+  start_date: string;
+  end_date: string | null;
+  reason: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
 }
 
 export function mapScoutingAssignmentRow(r: ScoutingAssignmentRowRecord): ScoutingAssignment {
@@ -929,5 +1045,146 @@ export function mapClubDelegationRow(r: ClubDelegationRowRecord): ClubDelegation
     delegateTraining: r.delegate_training === 1,
     delegateScouting: r.delegate_scouting === 1,
     delegateU21: r.delegate_u21 === 1,
+    ...(r.delegate_press === 1 ? { delegatePress: true } : {}),
+  };
+}
+
+export function mapPlayerPromiseRow(r: PlayerPromiseRowRecord): PlayerPromise {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    playerId: r.player_id,
+    promiseType: r.promise_type as PlayerPromiseType,
+    description: r.description,
+    targetDate: r.target_date,
+    status: r.status as PlayerPromiseStatus,
+    createdDate: r.created_date,
+    ...(r.updated_at > 0 ? { updatedAt: r.updated_at } : {}),
+  };
+}
+
+export function mapPlayerConcernRow(r: PlayerConcernRowRecord): PlayerConcern {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    playerId: r.player_id,
+    concernType: r.concern_type as PlayerConcernType,
+    severity: r.severity as PlayerConcernSeverity,
+    summary: r.summary,
+    createdDate: r.created_date,
+    status: r.status as PlayerConcernStatus,
+    lastChatDate: r.last_chat_date,
+    ...(r.updated_at > 0 ? { updatedAt: r.updated_at } : {}),
+  };
+}
+
+export function mapDynamicsLogRow(r: DynamicsLogRowRecord): DynamicsEvent {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    date: r.date,
+    eventType: r.event_type as DynamicsEventType,
+    actorId: r.actor_id,
+    summary: r.summary,
+    moraleDelta: r.morale_delta,
+    atmosphereDelta: r.atmosphere_delta,
+  };
+}
+
+export function mapPressConferenceRow(r: PressConferenceRowRecord): PressConference {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    fixtureId: r.fixture_id,
+    kind: r.kind as PressConferenceKind,
+    status: r.status as PressConferenceStatus,
+    questions: JSON.parse(r.questions_json) as PressQuestion[],
+    answers: JSON.parse(r.answers_json) as Record<string, string>,
+    delegated: r.delegated === 1,
+    summary: r.summary,
+    createdDate: r.created_date,
+    completedDate: r.completed_date,
+  };
+}
+
+export function mapBoardRequestRow(r: BoardRequestRowRecord): BoardRequest {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    requestType: r.request_type as BoardRequestType,
+    status: r.status as BoardRequestStatus,
+    costUsd: r.cost_usd,
+    amountUsd: r.amount_usd,
+    payloadJson: r.payload_json,
+    rationale: r.rationale,
+    responseMessage: r.response_message,
+    persuaded: r.persuaded === 1,
+    requestedDate: r.requested_date,
+    targetDate: r.target_date,
+    completedDate: r.completed_date,
+  };
+}
+
+export function serializeJobInterviewJson(
+  questions?: JobInterviewQuestion[],
+  score?: number | null,
+): string | null {
+  if (questions === undefined && (score === undefined || score === null)) {
+    return null;
+  }
+  return JSON.stringify({
+    ...(questions !== undefined ? { questions } : {}),
+    ...(score !== undefined ? { score } : {}),
+  });
+}
+
+export function mapJobVacancyRow(r: JobVacancyRowRecord): JobVacancy {
+  let interviewQuestions: JobInterviewQuestion[] | undefined;
+  let interviewScore: number | null = null;
+  if (r.interview_json) {
+    try {
+      const parsed = JSON.parse(r.interview_json) as {
+        questions?: JobInterviewQuestion[];
+        score?: number | null;
+      };
+      if (Array.isArray(parsed.questions)) {
+        interviewQuestions = parsed.questions;
+      }
+      if (typeof parsed.score === 'number') {
+        interviewScore = parsed.score;
+      }
+    } catch {
+      // Leave interview fields empty if malformed
+    }
+  }
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    leagueId: r.league_id,
+    tier: r.tier,
+    minReputation: r.min_reputation,
+    reason: r.reason,
+    postedDate: r.posted_date,
+    status: r.status as JobVacancyStatus,
+    ...(interviewQuestions !== undefined ? { interviewQuestions } : {}),
+    interviewScore,
+    offerDate: r.offer_date,
+    offerExpiresDate: r.offer_expires_date,
+  };
+}
+
+export function mapManagerHistoryRow(r: ManagerHistoryRowRecord): ManagerHistoryEntry {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    clubName: r.club_name,
+    leagueId: r.league_id,
+    startDate: r.start_date,
+    endDate: r.end_date,
+    reason: r.reason as ManagerHistoryReason,
+    played: r.played,
+    won: r.won,
+    drawn: r.drawn,
+    lost: r.lost,
   };
 }

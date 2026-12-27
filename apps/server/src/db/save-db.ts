@@ -14,21 +14,28 @@ import {
   getDefaultCoachingAssignments,
   type ActiveLoan,
   type BoardExpectation,
+  type BoardRequest,
   type ClubDelegationSettings,
   type ClubTrainingPlan,
   type ContractNegotiation,
   type DevelopmentLogEntry,
+  type DynamicsEvent,
   type FinanceLedgerEntry,
   type Fixture,
   type InboxMessage,
   type InstallmentSchedule,
+  type JobVacancy,
   type League,
+  type ManagerHistoryEntry,
   type ManagerPerformanceState,
   type MatchReport,
   type Nation,
   type PendingTransfer,
   type Player,
+  type PlayerConcern,
+  type PlayerPromise,
   type PlayerTrainingFocus,
+  type PressConference,
   type ScoutingAssignment,
   type ScoutingKnowledgeEntry,
   type SeasonSummary,
@@ -46,19 +53,26 @@ import {
 import {
   mapActiveLoanRow,
   mapBoardExpectationRow,
+  mapBoardRequestRow,
   mapClubDelegationRow,
   mapClubRow,
   mapContractNegotiationRow,
   mapDevelopmentLogRow,
+  mapDynamicsLogRow,
   mapFinanceLedgerRow,
   mapFixtureRow,
   mapInboxRow,
   mapInstallmentScheduleRow,
+  mapJobVacancyRow,
   mapLeagueRow,
+  mapManagerHistoryRow,
   mapNationRow,
   mapPendingTransferRow,
+  mapPlayerConcernRow,
+  mapPlayerPromiseRow,
   mapPlayerRow,
   mapPlayerTrainingFocusRow,
+  mapPressConferenceRow,
   mapScoutingAssignmentRow,
   mapScoutingKnowledgeRow,
   mapShortlistRow,
@@ -71,23 +85,31 @@ import {
   mapTransferOfferRow,
   mapU21FixtureRow,
   mapYouthIntakeRow,
+  serializeJobInterviewJson,
   serializePlayerAttributes,
   serializePlayerExtras,
   type ActiveLoanRowRecord,
   type BoardExpectationRowRecord,
+  type BoardRequestRowRecord,
   type ClubDelegationRowRecord,
   type ClubRowRecord,
   type ContractNegotiationRowRecord,
   type DevelopmentLogRowRecord,
+  type DynamicsLogRowRecord,
   type FinanceLedgerRowRecord,
   type FixtureRowRecord,
   type InboxRowRecord,
   type InstallmentScheduleRowRecord,
+  type JobVacancyRowRecord,
   type LeagueRowRecord,
+  type ManagerHistoryRowRecord,
   type NationRowRecord,
   type PendingTransferRowRecord,
+  type PlayerConcernRowRecord,
+  type PlayerPromiseRowRecord,
   type PlayerRowRecord,
   type PlayerTrainingFocusRowRecord,
+  type PressConferenceRowRecord,
   type ScoutingAssignmentRowRecord,
   type ScoutingKnowledgeRowRecord,
   type ShortlistRowRecord,
@@ -127,10 +149,109 @@ export interface SaveMetaState {
   seasonHistory?: SeasonSummary[];
   managerState?: ManagerPerformanceState;
   revealAttributes: boolean;
+  mediaHeat: number;
+  lastTeamMeetingDate: string | null;
   updatedAt: number;
 }
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
+
+const MILESTONE_4_TABLES_DDL = `
+CREATE TABLE IF NOT EXISTS player_concerns (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  concern_type TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  created_date TEXT NOT NULL,
+  status TEXT NOT NULL,
+  last_chat_date TEXT,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_player_concerns_club_id ON player_concerns(club_id);
+CREATE INDEX IF NOT EXISTS idx_player_concerns_player_id ON player_concerns(player_id);
+CREATE INDEX IF NOT EXISTS idx_player_concerns_status ON player_concerns(status);
+
+CREATE TABLE IF NOT EXISTS dynamics_log (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  actor_id TEXT,
+  summary TEXT NOT NULL,
+  morale_delta REAL NOT NULL DEFAULT 0,
+  atmosphere_delta REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_dynamics_log_club_id ON dynamics_log(club_id);
+CREATE INDEX IF NOT EXISTS idx_dynamics_log_date ON dynamics_log(date);
+
+CREATE TABLE IF NOT EXISTS press_conferences (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  fixture_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  questions_json TEXT NOT NULL,
+  answers_json TEXT NOT NULL,
+  delegated INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
+  created_date TEXT NOT NULL,
+  completed_date TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_press_conferences_club_id ON press_conferences(club_id);
+CREATE INDEX IF NOT EXISTS idx_press_conferences_status ON press_conferences(status);
+CREATE INDEX IF NOT EXISTS idx_press_conferences_fixture_id ON press_conferences(fixture_id);
+
+CREATE TABLE IF NOT EXISTS board_requests (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  request_type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  cost_usd INTEGER NOT NULL,
+  amount_usd INTEGER,
+  payload_json TEXT,
+  rationale TEXT NOT NULL,
+  response_message TEXT NOT NULL,
+  persuaded INTEGER NOT NULL DEFAULT 0,
+  requested_date TEXT NOT NULL,
+  target_date TEXT,
+  completed_date TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_board_requests_club_id ON board_requests(club_id);
+CREATE INDEX IF NOT EXISTS idx_board_requests_status ON board_requests(status);
+
+CREATE TABLE IF NOT EXISTS job_vacancies (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  league_id TEXT NOT NULL,
+  tier INTEGER NOT NULL,
+  min_reputation INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  posted_date TEXT NOT NULL,
+  status TEXT NOT NULL,
+  interview_json TEXT,
+  offer_date TEXT,
+  offer_expires_date TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_job_vacancies_club_id ON job_vacancies(club_id);
+CREATE INDEX IF NOT EXISTS idx_job_vacancies_status ON job_vacancies(status);
+
+CREATE TABLE IF NOT EXISTS manager_history (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  club_name TEXT NOT NULL,
+  league_id TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT,
+  reason TEXT NOT NULL,
+  played INTEGER NOT NULL DEFAULT 0,
+  won INTEGER NOT NULL DEFAULT 0,
+  drawn INTEGER NOT NULL DEFAULT 0,
+  lost INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_manager_history_club_id ON manager_history(club_id);
+`;
 
 const MILESTONE_3_TABLES_DDL = `
 CREATE TABLE IF NOT EXISTS scouting_knowledge (
@@ -600,6 +721,7 @@ CREATE TABLE IF NOT EXISTS board_expectations (
 CREATE INDEX IF NOT EXISTS idx_board_expectations_club_id ON board_expectations(club_id);
 ${MILESTONE_2_TABLES_DDL}
 ${MILESTONE_3_TABLES_DDL}
+${MILESTONE_4_TABLES_DDL}
 `;
 
 const activeHandles = new Map<string, Set<Database.Database>>();
@@ -729,6 +851,32 @@ export function ensureMilestone3Schema(sqlite: Database.Database): void {
   const metaRow = sqlite
     .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
     .get() as { schema_version: number } | undefined;
+  if (metaRow && metaRow.schema_version < 3) {
+    sqlite
+      .prepare('UPDATE meta_state SET schema_version = 3 WHERE id = 1 AND schema_version < 3')
+      .run();
+  }
+}
+
+/**
+ * Idempotently migrates an existing Milestone 1/2/3 save database to Milestone 4 schema (v4).
+ * Safe to invoke on every `openSaveDb` call with zero data loss.
+ */
+export function ensureMilestone4Schema(sqlite: Database.Database): void {
+  sqlite.exec(MILESTONE_4_TABLES_DDL);
+
+  ensureColumnsExist(sqlite, 'club_delegation', [
+    { name: 'delegate_press', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ]);
+
+  ensureColumnsExist(sqlite, 'meta_state', [
+    { name: 'media_heat', definition: 'REAL NOT NULL DEFAULT 20' },
+    { name: 'last_team_meeting_date', definition: 'TEXT' },
+  ]);
+
+  const metaRow = sqlite
+    .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
+    .get() as { schema_version: number } | undefined;
   if (metaRow && metaRow.schema_version < CURRENT_SCHEMA_VERSION) {
     sqlite
       .prepare('UPDATE meta_state SET schema_version = ? WHERE id = 1 AND schema_version < ?')
@@ -748,6 +896,7 @@ export function openSaveDb(dataDir: string, saveId: string): SaveDb {
   trackHandle(dbPath, sqlite);
   ensureMilestone2Schema(sqlite);
   ensureMilestone3Schema(sqlite);
+  ensureMilestone4Schema(sqlite);
   const db = drizzle(sqlite, { schema: saveSchema });
 
   return {
@@ -845,6 +994,13 @@ function insertBoardExpectationRows(
 function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot): void {
   // Delete in child-to-parent order to satisfy foreign keys
   sqlite.exec(`
+    DELETE FROM manager_history;
+    DELETE FROM job_vacancies;
+    DELETE FROM board_requests;
+    DELETE FROM press_conferences;
+    DELETE FROM dynamics_log;
+    DELETE FROM player_concerns;
+    DELETE FROM player_promises;
     DELETE FROM club_delegation;
     DELETE FROM staff_coaching_assignments;
     DELETE FROM youth_intakes;
@@ -1382,8 +1538,9 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
   }
 
   const insertDelegation = sqlite.prepare(`
-    INSERT INTO club_delegation (club_id, delegate_training, delegate_scouting, delegate_u21)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO club_delegation (
+      club_id, delegate_training, delegate_scouting, delegate_u21, delegate_press
+    ) VALUES (?, ?, ?, ?, ?)
   `);
   for (const d of snapshot.clubDelegation ?? []) {
     insertDelegation.run(
@@ -1391,6 +1548,157 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
       d.delegateTraining ? 1 : 0,
       d.delegateScouting ? 1 : 0,
       d.delegateU21 ? 1 : 0,
+      d.delegatePress ? 1 : 0,
+    );
+  }
+
+  const insertPromise = sqlite.prepare(`
+    INSERT INTO player_promises (
+      id, club_id, player_id, promise_type, description,
+      target_date, status, created_date, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const pr of snapshot.playerPromises ?? []) {
+    insertPromise.run(
+      pr.id,
+      pr.clubId,
+      pr.playerId,
+      pr.promiseType,
+      pr.description,
+      pr.targetDate,
+      pr.status,
+      pr.createdDate,
+      pr.updatedAt ?? 0,
+    );
+  }
+
+  const insertConcern = sqlite.prepare(`
+    INSERT INTO player_concerns (
+      id, club_id, player_id, concern_type, severity, summary,
+      created_date, status, last_chat_date, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const c of snapshot.playerConcerns ?? []) {
+    insertConcern.run(
+      c.id,
+      c.clubId,
+      c.playerId,
+      c.concernType,
+      c.severity,
+      c.summary,
+      c.createdDate,
+      c.status,
+      c.lastChatDate ?? null,
+      c.updatedAt ?? 0,
+    );
+  }
+
+  const insertDynamicsLog = sqlite.prepare(`
+    INSERT INTO dynamics_log (
+      id, club_id, date, event_type, actor_id, summary, morale_delta, atmosphere_delta
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const ev of snapshot.dynamicsLog ?? []) {
+    insertDynamicsLog.run(
+      ev.id,
+      ev.clubId,
+      ev.date,
+      ev.eventType,
+      ev.actorId ?? null,
+      ev.summary,
+      ev.moraleDelta,
+      ev.atmosphereDelta,
+    );
+  }
+
+  const insertPress = sqlite.prepare(`
+    INSERT INTO press_conferences (
+      id, club_id, fixture_id, kind, status, questions_json,
+      answers_json, delegated, summary, created_date, completed_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const pc of snapshot.pressConferences ?? []) {
+    insertPress.run(
+      pc.id,
+      pc.clubId,
+      pc.fixtureId,
+      pc.kind,
+      pc.status,
+      JSON.stringify(pc.questions),
+      JSON.stringify(pc.answers),
+      pc.delegated ? 1 : 0,
+      pc.summary,
+      pc.createdDate,
+      pc.completedDate,
+    );
+  }
+
+  const insertBoardRequest = sqlite.prepare(`
+    INSERT INTO board_requests (
+      id, club_id, request_type, status, cost_usd, amount_usd,
+      payload_json, rationale, response_message, persuaded,
+      requested_date, target_date, completed_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const br of snapshot.boardRequests ?? []) {
+    insertBoardRequest.run(
+      br.id,
+      br.clubId,
+      br.requestType,
+      br.status,
+      br.costUsd,
+      br.amountUsd ?? null,
+      br.payloadJson ?? null,
+      br.rationale,
+      br.responseMessage,
+      br.persuaded ? 1 : 0,
+      br.requestedDate,
+      br.targetDate,
+      br.completedDate,
+    );
+  }
+
+  const insertVacancy = sqlite.prepare(`
+    INSERT INTO job_vacancies (
+      id, club_id, league_id, tier, min_reputation, reason,
+      posted_date, status, interview_json, offer_date, offer_expires_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const v of snapshot.jobVacancies ?? []) {
+    insertVacancy.run(
+      v.id,
+      v.clubId,
+      v.leagueId,
+      v.tier,
+      v.minReputation,
+      v.reason,
+      v.postedDate,
+      v.status,
+      serializeJobInterviewJson(v.interviewQuestions, v.interviewScore),
+      v.offerDate ?? null,
+      v.offerExpiresDate ?? null,
+    );
+  }
+
+  const insertManagerHistory = sqlite.prepare(`
+    INSERT INTO manager_history (
+      id, club_id, club_name, league_id, start_date, end_date,
+      reason, played, won, drawn, lost
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const h of snapshot.managerHistory ?? []) {
+    insertManagerHistory.run(
+      h.id,
+      h.clubId,
+      h.clubName,
+      h.leagueId,
+      h.startDate,
+      h.endDate,
+      h.reason,
+      h.played,
+      h.won,
+      h.drawn,
+      h.lost,
     );
   }
 }
@@ -1414,6 +1722,7 @@ export function createSaveDb(
   try {
     sqlite.exec(SAVE_DDL);
     ensureMilestone3Schema(sqlite);
+    ensureMilestone4Schema(sqlite);
     const now = Date.now();
     const tx = sqlite.transaction(() => {
       sqlite
@@ -1421,8 +1730,8 @@ export function createSaveDb(
           `INSERT INTO meta_state (
             id, schema_version, seed, season_year, "current_date",
             user_club_id, manager_name, season_history_json, manager_state_json,
-            reveal_attributes, updated_at
-          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            reveal_attributes, media_heat, last_team_meeting_date, updated_at
+          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           CURRENT_SCHEMA_VERSION,
@@ -1434,6 +1743,8 @@ export function createSaveDb(
           snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
           snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
           snapshot.revealAttributes ? 1 : 0,
+          snapshot.mediaHeat ?? 20,
+          snapshot.lastTeamMeetingDate ?? null,
           now,
         );
       writeWorldEntities(sqlite, snapshot);
@@ -1455,7 +1766,8 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
     const row = saveDb.sqlite
       .prepare(
         `SELECT schema_version, seed, season_year, "current_date", user_club_id, manager_name,
-                season_history_json, manager_state_json, reveal_attributes, updated_at
+                season_history_json, manager_state_json, reveal_attributes,
+                media_heat, last_team_meeting_date, updated_at
          FROM meta_state WHERE id = 1`,
       )
       .get() as
@@ -1469,6 +1781,8 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
           season_history_json: string | null;
           manager_state_json: string | null;
           reveal_attributes: number;
+          media_heat: number;
+          last_team_meeting_date: string | null;
           updated_at: number;
         }
       | undefined;
@@ -1491,6 +1805,8 @@ export function getSaveMetaState(dataDir: string, saveId: string): SaveMetaState
         ? { managerState: JSON.parse(row.manager_state_json) as ManagerPerformanceState }
         : {}),
       revealAttributes: row.reveal_attributes === 1,
+      mediaHeat: row.media_heat ?? 20,
+      lastTeamMeetingDate: row.last_team_meeting_date ?? null,
       updatedAt: row.updated_at,
     };
   } finally {
@@ -1510,7 +1826,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
     const readTx = sqlite.transaction((): WorldSnapshot => {
       const metaRow = sqlite
         .prepare(
-          `SELECT seed, season_year, "current_date", season_history_json, manager_state_json, reveal_attributes
+          `SELECT seed, season_year, "current_date", season_history_json, manager_state_json,
+                  reveal_attributes, media_heat, last_team_meeting_date
            FROM meta_state WHERE id = 1`,
         )
         .get() as
@@ -1521,6 +1838,8 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
             season_history_json: string | null;
             manager_state_json: string | null;
             reveal_attributes: number;
+            media_heat: number;
+            last_team_meeting_date: string | null;
           }
         | undefined;
 
@@ -1806,9 +2125,81 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
 
       let clubDelegation: ClubDelegationSettings[] = (
         sqlite
-          .prepare('SELECT club_id, delegate_training, delegate_scouting, delegate_u21 FROM club_delegation')
+          .prepare(
+            'SELECT club_id, delegate_training, delegate_scouting, delegate_u21, delegate_press FROM club_delegation',
+          )
           .all() as ClubDelegationRowRecord[]
       ).map(mapClubDelegationRow);
+
+      const playerPromises: PlayerPromise[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, player_id, promise_type, description,
+                    target_date, status, created_date, updated_at
+             FROM player_promises ORDER BY rowid ASC`,
+          )
+          .all() as PlayerPromiseRowRecord[]
+      ).map(mapPlayerPromiseRow);
+
+      const playerConcerns: PlayerConcern[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, player_id, concern_type, severity, summary,
+                    created_date, status, last_chat_date, updated_at
+             FROM player_concerns ORDER BY rowid ASC`,
+          )
+          .all() as PlayerConcernRowRecord[]
+      ).map(mapPlayerConcernRow);
+
+      const dynamicsLog: DynamicsEvent[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, date, event_type, actor_id, summary, morale_delta, atmosphere_delta
+             FROM dynamics_log ORDER BY rowid ASC`,
+          )
+          .all() as DynamicsLogRowRecord[]
+      ).map(mapDynamicsLogRow);
+
+      const pressConferences: PressConference[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, fixture_id, kind, status, questions_json,
+                    answers_json, delegated, summary, created_date, completed_date
+             FROM press_conferences ORDER BY rowid ASC`,
+          )
+          .all() as PressConferenceRowRecord[]
+      ).map(mapPressConferenceRow);
+
+      const boardRequests: BoardRequest[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, request_type, status, cost_usd, amount_usd,
+                    payload_json, rationale, response_message, persuaded,
+                    requested_date, target_date, completed_date
+             FROM board_requests ORDER BY rowid ASC`,
+          )
+          .all() as BoardRequestRowRecord[]
+      ).map(mapBoardRequestRow);
+
+      const jobVacancies: JobVacancy[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, league_id, tier, min_reputation, reason,
+                    posted_date, status, interview_json, offer_date, offer_expires_date
+             FROM job_vacancies ORDER BY rowid ASC`,
+          )
+          .all() as JobVacancyRowRecord[]
+      ).map(mapJobVacancyRow);
+
+      const managerHistory: ManagerHistoryEntry[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, club_name, league_id, start_date, end_date,
+                    reason, played, won, drawn, lost
+             FROM manager_history ORDER BY rowid ASC`,
+          )
+          .all() as ManagerHistoryRowRecord[]
+      ).map(mapManagerHistoryRow);
 
       // One-time idempotent Milestone 2 -> Milestone 3 backfills
       if (clubs.length > 0 && !staff.some((s) => s.clubId === FREE_AGENT_STAFF_CLUB_ID)) {
@@ -1937,6 +2328,15 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
         youthIntakes,
         staffCoachingAssignments,
         clubDelegation,
+        playerPromises,
+        playerConcerns,
+        dynamicsLog,
+        pressConferences,
+        boardRequests,
+        jobVacancies,
+        managerHistory,
+        mediaHeat: metaRow.media_heat ?? 20,
+        lastTeamMeetingDate: metaRow.last_team_meeting_date ?? null,
       };
     });
 
@@ -1970,7 +2370,7 @@ export function persistWorldChanges(
               `UPDATE meta_state
                SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
                    user_club_id = ?, season_history_json = ?, manager_state_json = ?,
-                   reveal_attributes = ?, updated_at = ?
+                   reveal_attributes = ?, media_heat = ?, last_team_meeting_date = ?, updated_at = ?
                WHERE id = 1`,
             )
             .run(
@@ -1982,6 +2382,8 @@ export function persistWorldChanges(
               snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
               snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
               snapshot.revealAttributes ? 1 : 0,
+              snapshot.mediaHeat ?? 20,
+              snapshot.lastTeamMeetingDate ?? null,
               now,
             )
         : saveDb.sqlite
@@ -1989,7 +2391,7 @@ export function persistWorldChanges(
               `UPDATE meta_state
                SET schema_version = ?, seed = ?, season_year = ?, "current_date" = ?,
                    season_history_json = ?, manager_state_json = ?,
-                   reveal_attributes = ?, updated_at = ?
+                   reveal_attributes = ?, media_heat = ?, last_team_meeting_date = ?, updated_at = ?
                WHERE id = 1`,
             )
             .run(
@@ -2000,6 +2402,8 @@ export function persistWorldChanges(
               snapshot.seasonHistory !== undefined ? JSON.stringify(snapshot.seasonHistory) : null,
               snapshot.managerState !== undefined ? JSON.stringify(snapshot.managerState) : null,
               snapshot.revealAttributes ? 1 : 0,
+              snapshot.mediaHeat ?? 20,
+              snapshot.lastTeamMeetingDate ?? null,
               now,
             );
       if (result.changes === 0) {
