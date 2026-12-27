@@ -55,6 +55,7 @@ import {
   toPlayerFrame,
   updateAgentTargets,
 } from './agent-ai.js';
+import { DEFAULT_MATCH_CONFIG, type MatchEngineConfig } from './config.js';
 
 export const HIGHLIGHT_RING_TICKS = 50; // 5 seconds at 10Hz
 const TICKS_PER_MINUTE = TICK_RATE_HZ * 60;
@@ -73,6 +74,7 @@ export interface LiveMatchInit {
   isBigMatch?: boolean;
   attendanceRatio?: number;
   weather?: 'CLEAR' | 'RAIN' | 'WINDY';
+  config?: MatchEngineConfig;
 }
 
 interface InternalTeamStats {
@@ -249,6 +251,7 @@ export class LiveMatchSession {
   private readonly homeSquadMap: Map<string, Player>;
   private readonly awaySquadMap: Map<string, Player>;
   private readonly readinessOpts: ReadinessOptions;
+  private readonly config: MatchEngineConfig;
 
   private homeTactic: Tactic;
   private awayTactic: Tactic;
@@ -311,6 +314,7 @@ export class LiveMatchSession {
     this.rng = createRng(input.seed);
     this.homeClub = input.homeClub;
     this.awayClub = input.awayClub;
+    this.config = input.config ?? DEFAULT_MATCH_CONFIG;
 
     this.homeTactic = cloneTactic(input.homeTactic);
     this.awayTactic = cloneTactic(input.awayTactic);
@@ -1004,6 +1008,7 @@ export class LiveMatchSession {
     }
 
     // 3. Update tactical target positions at 3.33Hz (steering runs at 10Hz)
+    const gameState = { minute: this.minute, homeScoreDiff: this.homeGoals - this.awayGoals };
     if (this.tick % 3 === 0 || this.ball.ownerPlayerId === null) {
       updateAgentTargets(
         this.agents,
@@ -1012,6 +1017,8 @@ export class LiveMatchSession {
         this.awayTactic,
         this.homeModifiers,
         this.awayModifiers,
+        gameState,
+        this.config,
       );
     }
 
@@ -1138,10 +1145,11 @@ export class LiveMatchSession {
       this.dangerousPlayTicks = Math.max(this.dangerousPlayTicks, 20);
     }
 
-    // 1. Check opponent tackle attempt when defender closes inside 2.05m
+    // 1. Check opponent tackle attempt when defender closes inside configured tackleRadius
+    const liveCfg = this.config.live;
     if (
       nearestDefender &&
-      nearestDefenderDist < 2.05 &&
+      nearestDefenderDist < liveCfg.tackleRadius &&
       nearestDefender.tackleCooldown === 0 &&
       carrier.position !== 'GK'
     ) {
@@ -1149,19 +1157,20 @@ export class LiveMatchSession {
       const oppMods = oppSide === 'home' ? this.homeModifiers : this.awayModifiers;
       const tackIntensity = oppTactic.instructions.tacklingIntensity;
       const tackleAttemptProb =
-        (tackIntensity === 'GET_STUCK_IN' ? 0.1 : tackIntensity === 'STAY_ON_FEET' ? 0.045 : 0.07) *
+        liveCfg.tackleAttemptBase *
+        (tackIntensity === 'GET_STUCK_IN' ? 1.38 : tackIntensity === 'STAY_ON_FEET' ? 0.65 : 1.0) *
         (nearestDefender.instructions?.tackleHarder ? 1.2 : 1.0) *
         (0.75 + (nearestDefender.effAggression / 20) * 0.35);
 
       if (this.rng.next() < tackleAttemptProb) {
-        nearestDefender.tackleCooldown = 36;
+        nearestDefender.tackleCooldown = liveCfg.tackleCooldownTicks;
         const resolved = this.resolveTackleDuel(carrier, nearestDefender, oppTactic, oppMods, tickEvents);
         if (resolved) return;
       }
     }
 
     // 2. Carrier decision cadence (cooldown ticks or urgent close-press interrupt)
-    if (carrier.actionCooldown > 0 && (nearestDefenderDist > 2.3 || carrier.actionCooldown > 12)) {
+    if (carrier.actionCooldown > 0 && (nearestDefenderDist > 2.6 || carrier.actionCooldown > 18)) {
       return;
     }
 
@@ -1174,9 +1183,11 @@ export class LiveMatchSession {
       tactic,
       readinessCtx.tacticalPrepBonus,
       this.rng,
+      { minute: this.minute, homeScoreDiff: this.homeGoals - this.awayGoals },
+      this.config,
     );
 
-    const tempoBase = getTempoCooldownBase(tactic.instructions.tempo);
+    const tempoBase = getTempoCooldownBase(tactic.instructions.tempo, this.config);
     const composureDelay = Math.round((22 - carrier.effDecisions) * 0.12);
 
     switch (decision.type) {
@@ -1246,9 +1257,11 @@ export class LiveMatchSession {
       carrier.effComposure * 0.16;
 
     const cautiousBookedMult = defender.yellowCards > 0 ? 0.45 : 1.0;
+    const weatherFoulMult = this.readinessOpts.weather === 'RAIN' ? 1.12 : 1.0;
     const foulBase =
-      0.048 *
+      this.config.live.foulBaseProb *
       cautiousBookedMult *
+      weatherFoulMult *
       (tackIntensity === 'GET_STUCK_IN' ? 1.45 : tackIntensity === 'STAY_ON_FEET' ? 0.55 : 1.0) *
       (defender.instructions?.tackleHarder ? 1.25 : 1.0) *
       oppMods.disciplineModifier *
@@ -1270,12 +1283,15 @@ export class LiveMatchSession {
       const isLastMan = this.isLastManFoul(carrier, defender);
       const isPenalty = isInPenaltyArea(carrier.x, carrier.y, defSide);
       const cardChance = clampNumber(
-        (0.1 + (defender.effAggression - 10) * 0.01 + (isLastMan ? 0.3 : 0)) *
-          (defender.yellowCards > 0 ? 0.32 : 1.0) *
+        (this.config.live.yellowCardBaseProb +
+          (defender.effAggression - 10) * 0.012 +
+          (isLastMan ? 0.3 : 0) +
+          (this.readinessOpts.isDerby ? 0.04 : 0)) *
+          (defender.yellowCards > 0 ? 0.34 : 1.0) *
           (tackIntensity === 'GET_STUCK_IN' ? 1.25 : 1.0) *
           oppMods.disciplineModifier,
-        0.025,
-        0.55,
+        0.04,
+        0.6,
       );
 
       if (isLastMan && !isPenalty && this.rng.next() < 0.14) {
@@ -1449,32 +1465,35 @@ export class LiveMatchSession {
 
     const { pressure } = computeDefensivePressure(passer.x, passer.y, side, this.agents);
     const precisionBonus = readiness.cohesionMultiplier - 1 + readiness.tacticalPrepBonus;
+    const liveCfg = this.config.live;
+    const weatherPassAdd =
+      this.readinessOpts.weather === 'RAIN'
+        ? 0.012
+        : this.readinessOpts.weather === 'WINDY' && isDirect
+          ? 0.018
+          : 0;
     const errorSigma = clampNumber(
-      0.018 + (1 - passer.effPassing / 22) * 0.065 + pressure * 0.045 - precisionBonus * 0.15,
-      0.008,
-      0.13,
+      liveCfg.passErrorBase +
+        (1 - passer.effPassing / 22) * liveCfg.passErrorSkillSpan +
+        pressure * liveCfg.passErrorPressure +
+        weatherPassAdd -
+        precisionBonus * 0.14,
+      0.014,
+      0.19,
     );
     const angle = Math.atan2(dy, dx) + this.rng.gaussian(0, errorSigma);
 
-    // Snapshot offside teammates on release (never offside from throw-in/corner/goal-kick)
+    // Snapshot offside teammates on release (only on forward passes; never from set-piece kicks)
     this.ball.offsideFlaggedIds.clear();
-    if (!isSetPieceKick) {
+    if (!isSetPieceKick && getAttackingX(target.x, side) > getAttackingX(passer.x, side) + 2) {
       const oppXs: number[] = [];
       for (let i = 0; i < this.agents.length; i++) {
         const a = this.agents[i];
         if (a.onPitch && a.clubSide === oppSide) oppXs.push(a.x);
       }
       const offsideLineX = computeOffsideLineX(oppXs, oppSide, this.ball.x);
-      for (let i = 0; i < this.agents.length; i++) {
-        const a = this.agents[i];
-        if (
-          a.onPitch &&
-          a.clubSide === side &&
-          a.playerId !== passer.playerId &&
-          isPlayerInOffsidePosition(a.x, side, offsideLineX)
-        ) {
-          this.ball.offsideFlaggedIds.add(a.playerId);
-        }
+      if (isPlayerInOffsidePosition(target.x, side, offsideLineX)) {
+        this.ball.offsideFlaggedIds.add(target.playerId);
       }
     }
 
@@ -1498,7 +1517,7 @@ export class LiveMatchSession {
     this.ball.vy = Math.sin(angle) * speed;
     this.ball.vz = isDirect && dist > 26 ? clampNumber(dist * 0.14, 2.2, 7.2) : 0;
 
-    passer.actionCooldown = getTempoCooldownBase(tactic.instructions.tempo);
+    passer.actionCooldown = getTempoCooldownBase(tactic.instructions.tempo, this.config);
   }
 
   private launchCross(crosser: AgentState, target: AgentState): void {
@@ -1696,13 +1715,13 @@ export class LiveMatchSession {
       const proj = toDefX * dirX + toDefY * dirY;
       if (proj > 0.35 && proj < 7.0) {
         const perp = Math.abs(toDefX * dirY - toDefY * dirX);
-        if (perp < 1.15 && this.rng.next() < 0.52 * (0.75 + (def.effBravery + def.effPositioning) / 55)) {
+        if (perp < 1.15 && this.rng.next() < this.config.live.shotBlockBaseProb * (0.75 + (def.effBravery + def.effPositioning) / 55)) {
           def.interceptions++;
           this.ball.inFlightType = 'NONE';
           this.ball.isShotOnTarget = false;
           this.ball.lastTouchPlayerId = def.playerId;
           this.ball.lastTouchSide = oppSide;
-          if (this.rng.next() < 0.45) {
+          if (this.rng.next() < this.config.live.cornerOnBlockedShotProb) {
             // Deflected behind for a corner
             const cornerX = oppSide === 'away' ? PITCH_LENGTH - 0.5 : 0.5;
             const cornerY = shooter.y < GOAL_Y_CENTER ? 0.5 : PITCH_WIDTH - 0.5;
@@ -1756,7 +1775,12 @@ export class LiveMatchSession {
     const prevX = this.ball.x;
     const wasShot = this.ball.inFlightType === 'SHOT';
     const wasOnTarget = this.ball.isShotOnTarget;
-    const outcome = stepBallPhysics(this.ball, DT);
+    const outcome = stepBallPhysics(
+      this.ball,
+      DT,
+      this.readinessOpts.weather ?? 'CLEAR',
+      this.config,
+    );
 
     if (outcome.kind === 'GOAL') {
       if (wasShot && !wasOnTarget && this.ball.lastTouchSide === outcome.scoringSide) {
@@ -1878,9 +1902,9 @@ export class LiveMatchSession {
     const onTargetBase = clampNumber(0.45 + xg * 0.45, 0.45, 0.85);
     const baseGoalGivenOnTarget = clampNumber(xg / onTargetBase, 0.05, 0.9);
     const gkAdjGoalProb = clampNumber(
-      baseGoalGivenOnTarget * (0.9 - gkSkill * 0.45 + gkDistPenalty),
-      0.03,
-      0.88,
+      baseGoalGivenOnTarget * (0.8 - gkSkill * 0.25 + gkDistPenalty),
+      0.04,
+      0.8,
     );
 
     if (this.rng.next() < gkAdjGoalProb) {
@@ -2030,6 +2054,34 @@ export class LiveMatchSession {
 
     if (bestDef) {
       bestDef.interceptions++;
+      // Realistic cross/corner outcome: some aerial clearances deflect behind for a corner (or rare own goal)
+      if (!this.ball.isSetPieceKick && this.rng.next() < this.config.live.cornerOnCrossDeflectProb) {
+        const cornerX = defSide === 'away' ? PITCH_LENGTH - 0.5 : 0.5;
+        const cornerY = this.ball.y < GOAL_Y_CENTER ? 0.5 : PITCH_WIDTH - 0.5;
+        this.stats[attackingSide].corners++;
+        this.ball.x = cornerX;
+        this.ball.y = cornerY;
+        this.ball.z = 0;
+        this.ball.vx = 0;
+        this.ball.vy = 0;
+        this.ball.vz = 0;
+        this.ball.inFlightType = 'NONE';
+        this.restart = { kind: 'CORNER', side: attackingSide, x: cornerX, y: cornerY, timer: 10 };
+        this.emitEvent(tickEvents, attackingSide, 'CORNER', 'extended', {
+          x: round1(cornerX),
+          y: round1(cornerY),
+          text: `${bestDef.name} heads it behind for a corner to ${attackingSide === 'home' ? this.homeClub.shortName : this.awayClub.shortName}.`,
+        });
+        return true;
+      }
+      if (!this.ball.isSetPieceKick && this.rng.next() < this.config.live.ownGoalCrossDeflectProb) {
+        this.ball.lastTouchPlayerId = bestDef.playerId;
+        this.ball.lastTouchSide = defSide;
+        this.ball.x = defSide === 'away' ? PITCH_LENGTH : 0;
+        this.ball.y = GOAL_Y_CENTER;
+        this.handleGoalScored(attackingSide, tickEvents);
+        return true;
+      }
       this.launchClearance(bestDef);
       return true;
     }
@@ -2066,15 +2118,17 @@ export class LiveMatchSession {
       }
 
       const isDefender = this.ball.passerSide !== null && a.clubSide !== this.ball.passerSide;
-      // Right on release (first 2 ticks), only direct body block intercepts; otherwise clean 1.18m interception radius
+      const liveCfg = this.config.live;
+      // Right on release (first 2 ticks), only direct body block intercepts; otherwise anticipation-scaled reach
+      const defSkillReach = liveCfg.defenderInterceptReach * (0.8 + (a.effAnticipation / 20) * 0.35);
       const reach =
         a.position === 'GK'
-          ? 1.7
+          ? 1.75
           : isDefender
             ? ticksSincePass < 2
               ? 0.55
-              : 1.18
-            : 1.32;
+              : defSkillReach
+            : liveCfg.receiverCollectReach;
       if (dSq > reach * reach) continue;
       const d = Math.sqrt(dSq);
 
@@ -2162,7 +2216,16 @@ export class LiveMatchSession {
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (a.onPitch && a.clubSide === concedingSide && (a.position === 'GK' || a.position === 'DC')) {
+      if (
+        a.onPitch &&
+        a.clubSide === concedingSide &&
+        (a.position === 'GK' ||
+          a.position === 'DC' ||
+          a.position === 'DL' ||
+          a.position === 'DR' ||
+          a.position === 'WBL' ||
+          a.position === 'WBR')
+      ) {
         a.goalsConceded++;
       }
     }
@@ -2499,6 +2562,7 @@ export class LiveMatchSession {
     const readiness = side === 'home' ? this.homeReadiness : this.awayReadiness;
     const penSkill = taker.player.technical.penaltyTaking * taker.liveReadiness.technicalMultiplier;
     const gkSaveSkill = gk ? (gk.effGkReflexes * 0.6 + gk.effGkOneOnOnes * 0.4) : 10;
+    const readinessBonus = (readiness.cohesionMultiplier - 1) * 0.12 + readiness.setPieceBonus * 0.25;
 
     taker.shots++;
     this.stats[side].shots++;
@@ -2506,7 +2570,7 @@ export class LiveMatchSession {
     const penXg = 0.77;
     this.stats[side].xg += penXg;
 
-    const onTargetProb = clampNumber(0.84 + (penSkill - 10) * 0.012, 0.72, 0.96);
+    const onTargetProb = clampNumber(0.84 + (penSkill - 10) * 0.012 + readinessBonus, 0.72, 0.96);
     const isOnTarget = this.rng.next() < onTargetProb;
 
     if (!isOnTarget) {
@@ -2536,7 +2600,7 @@ export class LiveMatchSession {
     this.stats[side].shotsOnTarget++;
 
     const scoreProb = gk
-      ? clampNumber(0.86 + (penSkill - 10) * 0.01 - (gkSaveSkill - 10) * 0.012, 0.65, 0.94)
+      ? clampNumber(0.86 + (penSkill - 10) * 0.01 - (gkSaveSkill - 10) * 0.012 + readinessBonus * 0.5, 0.65, 0.94)
       : clampNumber(0.95 + (penSkill - 10) * 0.005, 0.92, 0.99);
     if (this.rng.next() < scoreProb) {
       this.ball.x = side === 'home' ? PITCH_LENGTH : 0;
@@ -2812,7 +2876,14 @@ export class LiveMatchSession {
     const oppGoals = agent.clubSide === 'home' ? this.awayGoals : this.homeGoals;
     const resultBonus = teamGoals > oppGoals ? 0.25 : teamGoals < oppGoals ? -0.15 : 0.05;
     const cleanSheetBonus =
-      oppGoals === 0 && agent.minutesPlayed >= 30 && (agent.position === 'GK' || agent.position === 'DC')
+      oppGoals === 0 &&
+      agent.minutesPlayed >= 30 &&
+      (agent.position === 'GK' ||
+        agent.position === 'DC' ||
+        agent.position === 'DL' ||
+        agent.position === 'DR' ||
+        agent.position === 'WBL' ||
+        agent.position === 'WBR')
         ? 0.45
         : 0;
 

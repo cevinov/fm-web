@@ -1,4 +1,5 @@
 import type { MatchSide } from '../types/match.js';
+import { DEFAULT_MATCH_CONFIG, type MatchEngineConfig } from './config.js';
 
 export const PITCH_LENGTH = 105;
 export const PITCH_WIDTH = 68;
@@ -20,9 +21,9 @@ export const CENTER_CIRCLE_RADIUS = 9.15;
 export const PENALTY_SPOT_DIST = 11;
 
 export const GRAVITY = 9.81;
-const GROUND_DRAG_RATE = 1.45;
-const AIR_DRAG_RATE = 0.28;
-const BOUNCE_RESTITUTION = 0.55;
+const GROUND_DRAG_RATE = DEFAULT_MATCH_CONFIG.physics.groundDragRate;
+const AIR_DRAG_RATE = DEFAULT_MATCH_CONFIG.physics.airDragRate;
+const BOUNCE_RESTITUTION = DEFAULT_MATCH_CONFIG.physics.bounceRestitution;
 
 export type InFlightType =
   | 'NONE'
@@ -159,7 +160,12 @@ export function calculateShotXg(
  * Integrates free-moving ball physics over `dt` seconds (default 0.1s) and detects
  * goals, woodwork hits, corners, goal kicks, and throw-ins.
  */
-export function stepBallPhysics(ball: BallState, dt = DT): BallStepOutcome {
+export function stepBallPhysics(
+  ball: BallState,
+  dt = DT,
+  weather: 'CLEAR' | 'RAIN' | 'WINDY' = 'CLEAR',
+  config: MatchEngineConfig = DEFAULT_MATCH_CONFIG,
+): BallStepOutcome {
   if (ball.ownerPlayerId !== null) {
     ball.z = 0;
     ball.vz = 0;
@@ -170,8 +176,16 @@ export function stepBallPhysics(ball: BallState, dt = DT): BallStepOutcome {
   const prevY = ball.y;
   const prevZ = ball.z;
 
+  const phys = config.physics;
   const isAirborne = ball.z > 0.02 || Math.abs(ball.vz) > 0.05;
-  const drag = Math.exp(-(isAirborne ? AIR_DRAG_RATE : GROUND_DRAG_RATE) * dt);
+  const baseGroundDrag = phys?.groundDragRate ?? GROUND_DRAG_RATE;
+  const baseAirDrag = phys?.airDragRate ?? AIR_DRAG_RATE;
+  const baseBounce = phys?.bounceRestitution ?? BOUNCE_RESTITUTION;
+  const dragRate = isAirborne
+    ? baseAirDrag * (weather === 'RAIN' ? phys.rainAirDragMult : weather === 'WINDY' ? phys.windAirDragMult : 1)
+    : baseGroundDrag * (weather === 'RAIN' ? phys.rainGroundDragMult : 1);
+  const bounceRestitution = baseBounce * (weather === 'RAIN' ? phys.rainBounceMult : 1);
+  const drag = Math.exp(-dragRate * dt);
 
   ball.vx *= drag;
   ball.vy *= drag;
@@ -186,7 +200,7 @@ export function stepBallPhysics(ball: BallState, dt = DT): BallStepOutcome {
   if (ball.z <= 0) {
     ball.z = 0;
     if (ball.vz < -0.8) {
-      ball.vz = -ball.vz * BOUNCE_RESTITUTION;
+      ball.vz = -ball.vz * bounceRestitution;
     } else {
       ball.vz = 0;
     }

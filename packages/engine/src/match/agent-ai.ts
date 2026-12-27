@@ -28,6 +28,12 @@ import {
   isPlayerInOffsidePosition,
   otherSide,
 } from './physics.js';
+import { DEFAULT_MATCH_CONFIG, type MatchEngineConfig } from './config.js';
+
+export interface MatchGameState {
+  minute: number;
+  homeScoreDiff: number;
+}
 
 export interface LiveTeamModifiers {
   mentalBoost: number;
@@ -428,6 +434,8 @@ export function updateAgentTargets(
   awayTactic: Tactic,
   homeModifiers: LiveTeamModifiers,
   awayModifiers: LiveTeamModifiers,
+  gameState?: MatchGameState,
+  config: MatchEngineConfig = DEFAULT_MATCH_CONFIG,
 ): void {
   const attackingSide = ball.ownerSide ?? ball.lastTouchSide ?? 'home';
   const ballNormXHome = ball.x / PITCH_LENGTH;
@@ -601,8 +609,21 @@ export function updateAgentTargets(
 
     const roleDef = ROLE_DEFINITIONS[agent.role];
     const dutyMod = roleDef.dutyModifiers[agent.duty];
-    const mentalityShift = MENTALITY_ATTACK_SHIFT[tactic.mentality];
-    const defLineShift = DEF_LINE_SHIFT[tactic.instructions.defensiveLine];
+    const sideScoreDiff = gameState
+      ? side === 'home'
+        ? gameState.homeScoreDiff
+        : -gameState.homeScoreDiff
+      : 0;
+    const matchMinute = gameState?.minute ?? 1;
+    // Dynamic game-state shift: chasing late pushes higher, defending a narrow lead late drops deeper
+    const lateUrgencyShift =
+      matchMinute >= 65 && sideScoreDiff < 0
+        ? clampNumber((matchMinute - 60) / 30, 0, 1) * (sideScoreDiff <= -2 ? 0.06 : 0.045)
+        : matchMinute >= 74 && sideScoreDiff === 1
+          ? -clampNumber((matchMinute - 72) / 18, 0, 1) * 0.045
+          : 0;
+    const mentalityShift = MENTALITY_ATTACK_SHIFT[tactic.mentality] + lateUrgencyShift;
+    const defLineShift = DEF_LINE_SHIFT[tactic.instructions.defensiveLine] + lateUrgencyShift * 0.65;
     const widthScale = WIDTH_SCALE[tactic.instructions.width];
 
     // Normalized attacking coordinates (0 = own goal, 1 = opp goal)
@@ -623,15 +644,19 @@ export function updateAgentTargets(
         normX += 0.04;
       }
 
-      // Off-the-ball forward runs strictly respect the opponent offside line with realistic safety margin
+      // Off-the-ball forward runs respect the opponent offside line using config safety margin
       const oppDefLine = side === 'home' ? homeOppBackline : awayOppBackline;
-      const maxOnsideNorm = Math.max(ballNormXForSide - 0.015, oppDefLine - 0.052);
-      if (agent.baseSlotX >= 0.52 && (agent.duty === 'ATTACK' || agent.effOffTheBall >= 13)) {
-        if (ballNormXForSide > 0.38) {
-          normX = Math.max(normX, Math.min(0.89, maxOnsideNorm));
+      const runMargin =
+        agent.duty === 'ATTACK'
+          ? config.live.offsideSafetyMarginNorm * 0.78
+          : config.live.offsideSafetyMarginNorm;
+      const maxOnsideNorm = Math.max(ballNormXForSide - 0.015, oppDefLine - runMargin);
+      if (agent.baseSlotX >= 0.5 && (agent.duty === 'ATTACK' || agent.effOffTheBall >= 13)) {
+        if (ballNormXForSide > 0.36) {
+          normX = Math.max(normX, Math.min(0.91, maxOnsideNorm));
         }
       }
-      normX = Math.min(normX, Math.min(0.9, maxOnsideNorm));
+      normX = Math.min(normX, Math.min(0.92, maxOnsideNorm));
     } else {
       // Out of possession: compact block shifting dynamically with ball height (32-38m at midfield, 15-20m in own third)
       const loeShift =
@@ -871,14 +896,14 @@ export function isOneOnOneChance(
   const attX = getAttackingX(shooter.x, side);
   const goalX = side === 'home' ? PITCH_LENGTH : 0;
   const distToGoal = Math.hypot(goalX - shooter.x, GOAL_Y_CENTER - shooter.y);
-  if (attX < 84 || distToGoal > 23) return false;
+  if (attX < 87 || distToGoal > 20) return false;
   const defSide = otherSide(side);
 
   for (let i = 0; i < agents.length; i++) {
     const d = agents[i];
     if (!d.onPitch || d.clubSide !== defSide || d.position === 'GK') continue;
     const defDistToGoal = Math.hypot(goalX - d.x, GOAL_Y_CENTER - d.y);
-    if (defDistToGoal < distToGoal + 1.5 && Math.abs(d.y - shooter.y) < 11) {
+    if (defDistToGoal < distToGoal + 1.8 && Math.abs(d.y - shooter.y) < 9.5) {
       return false;
     }
   }
@@ -898,16 +923,31 @@ export function decideOnBallAction(
   tactic: Tactic,
   tacticalPrepBonus: number,
   rng: SeededRng,
+  gameState?: MatchGameState,
+  config: MatchEngineConfig = DEFAULT_MATCH_CONFIG,
 ): OnBallDecision {
   const side = carrier.clubSide;
   const oppSide = otherSide(side);
   const roleDef = ROLE_DEFINITIONS[carrier.role];
   const weights = roleDef.decisionWeights;
   const dutyRisk = roleDef.dutyModifiers[carrier.duty].riskBias;
-  const mentalityRisk = MENTALITY_RISK_MULT[tactic.mentality];
+  const sideScoreDiff = gameState
+    ? side === 'home'
+      ? gameState.homeScoreDiff
+      : -gameState.homeScoreDiff
+    : 0;
+  const matchMinute = gameState?.minute ?? 1;
+  const gameStateRiskMult =
+    matchMinute >= 65 && sideScoreDiff < 0
+      ? 1.18
+      : matchMinute >= 74 && sideScoreDiff === 1
+        ? 0.86
+        : 1.0;
+  const mentalityRisk = MENTALITY_RISK_MULT[tactic.mentality] * gameStateRiskMult;
   const attX = getAttackingX(carrier.x, side);
   const goalX = side === 'home' ? PITCH_LENGTH : 0;
   const distToGoal = Math.hypot(goalX - carrier.x, GOAL_Y_CENTER - carrier.y);
+  const cfg = config.live;
 
   const { pressure, nearestDefenderDist } = computeDefensivePressure(
     carrier.x,
@@ -928,7 +968,7 @@ export function decideOnBallAction(
   let bestScore = -Infinity;
   let bestDecision: OnBallDecision = { type: 'HOLD' };
 
-  if (carrier.position !== 'GK' && distToGoal <= 27) {
+  if (carrier.position !== 'GK' && distToGoal <= cfg.shootMaxDist) {
     const oneOnOne = isOneOnOneChance(carrier, agents);
     const xg = calculateShotXg(
       carrier.x,
@@ -943,26 +983,28 @@ export function decideOnBallAction(
       boxApproach === 'SHOOT_ON_SIGHT'
         ? 1.42
         : boxApproach === 'WORK_BALL_INTO_BOX' && distToGoal > 16 && xg < 0.14
-          ? 0.42
+          ? 0.45
           : 1.0;
     const instrMult = carrier.instructions?.shootMoreOften ? 1.25 : 1.0;
     const skillFactor = 0.78 + ((carrier.effFinishing * 0.65 + carrier.effLongShots * 0.35) / 20) * 0.44;
 
     let shootScore =
-      (0.92 + xg * 2.3 + (oneOnOne ? 0.9 : 0) - pressure * 0.52) *
+      (cfg.shootBaseScore + xg * cfg.shootXgWeight + (oneOnOne ? 1.25 : 0) - pressure * 0.52) *
       weights.shoot *
       boxMult *
       instrMult *
       skillFactor *
-      (0.88 + 0.12 * mentalityRisk);
+      (0.92 + 0.08 * mentalityRisk);
 
-    if (distToGoal > 23 && boxApproach !== 'SHOOT_ON_SIGHT') {
-      shootScore *= 0.55;
+    if (distToGoal < 16.5 && xg >= 0.09) {
+      shootScore *= 1.18;
+    } else if (distToGoal > 18 && boxApproach !== 'SHOOT_ON_SIGHT') {
+      shootScore *= 0.56;
     }
-    if (xg < 0.035 && boxApproach !== 'SHOOT_ON_SIGHT') {
-      shootScore *= 0.42;
+    if (xg < 0.05 && boxApproach !== 'SHOOT_ON_SIGHT') {
+      shootScore *= 0.4;
     }
-    shootScore += rng.float(0, 0.26);
+    shootScore += rng.float(0, 0.22);
 
     if (shootScore > bestScore) {
       bestScore = shootScore;
@@ -971,7 +1013,7 @@ export function decideOnBallAction(
   }
 
   // 2. Evaluate Cross (wide attacking third)
-  const isWideAttacking = attX > 72 && Math.abs(carrier.y - GOAL_Y_CENTER) > 15;
+  const isWideAttacking = attX > cfg.crossMinAttX && Math.abs(carrier.y - GOAL_Y_CENTER) > cfg.crossMinWideOffset;
   if (isWideAttacking && carrier.position !== 'GK') {
     let bestBoxTarget: AgentState | null = null;
     let bestBoxScore = -Infinity;
@@ -979,7 +1021,7 @@ export function decideOnBallAction(
       const mate = agents[i];
       if (!mate.onPitch || mate.clubSide !== side || mate.playerId === carrier.playerId) continue;
       const mateAttX = getAttackingX(mate.x, side);
-      if (mateAttX < 84 || Math.abs(mate.y - GOAL_Y_CENTER) > 16) continue;
+      if (mateAttX < 76 || Math.abs(mate.y - GOAL_Y_CENTER) > 20) continue;
       if (isPlayerInOffsidePosition(mate.x, side, offsideLineX)) continue;
       const targetVal = mateAttX * 0.05 + (mate.effHeading + mate.effOffTheBall) * 0.08;
       if (targetVal > bestBoxScore) {
@@ -989,11 +1031,11 @@ export function decideOnBallAction(
     }
     if (bestBoxTarget) {
       const crossScore =
-        (0.95 + bestBoxScore * 0.25) *
-        weights.cross *
+        (cfg.crossBaseScore + bestBoxScore * 0.2) *
+        Math.max(0.55, weights.cross) *
         (0.75 + (carrier.effCrossing / 20) * 0.5) *
         (tactic.instructions.width === 'WIDE' || tactic.instructions.width === 'FAIRLY_WIDE' ? 1.2 : 1.0) +
-        rng.float(0, 0.25);
+        rng.float(0, 0.26);
       if (crossScore > bestScore) {
         bestScore = crossScore;
         bestDecision = { type: 'CROSS', targetAgent: bestBoxTarget };
@@ -1004,7 +1046,7 @@ export function decideOnBallAction(
   // 3. Evaluate Pass (Short / Progressive / Direct)
   const idealDist = DIRECTNESS_IDEAL_DIST[tactic.instructions.passingDirectness];
   const passVisionFactor = 0.78 + ((carrier.effPassing * 0.55 + carrier.effVision * 0.45) / 20) * 0.44;
-  const playOutBonus = tactic.instructions.playOutOfDefence && attX < 36 ? 1.35 : 1.0;
+  const playOutBonus = tactic.instructions.playOutOfDefence && attX < 36 ? 1.28 : 1.0;
 
   let bestPassTarget: AgentState | null = null;
   let bestPassScore = -Infinity;
@@ -1015,25 +1057,25 @@ export function decideOnBallAction(
     if (!mate.onPitch || mate.clubSide !== side || mate.playerId === carrier.playerId) continue;
 
     const passDist = Math.hypot(mate.x - carrier.x, mate.y - carrier.y);
-    if (passDist < 3.5 || passDist > 62) continue;
+    if (passDist < 3.5 || passDist > 64) continue;
 
     const mateAttX = getAttackingX(mate.x, side);
-    const progression = (mateAttX - attX) / 35;
+    const progression = (mateAttX - attX) / 30;
 
     // Avoid passing back to GK unless under pressure
-    if (mate.position === 'GK' && attX > 42 && pressure < 0.55) continue;
+    if (mate.position === 'GK' && attX > 36 && pressure < 0.62) continue;
 
     const isOffside = isPlayerInOffsidePosition(mate.x, side, offsideLineX);
     const offsideAwareness = (carrier.effVision + carrier.effDecisions) / 40;
-    if (isOffside && rng.next() < 0.84 + 0.14 * offsideAwareness) {
+    if (isOffside && rng.next() < 0.94 + 0.05 * offsideAwareness) {
       continue;
     }
 
     const matePressure = computeDefensivePressure(mate.x, mate.y, side, agents);
     const laneRisk = computePassLaneBlocked(carrier, mate, agents, oppSide);
-    const distFit = Math.exp(-Math.pow((passDist - idealDist) / 18, 2));
+    const distFit = Math.exp(-Math.pow((passDist - idealDist) / 20, 2));
 
-    const isDirect = passDist > 23 || progression > 0.42;
+    const isDirect = passDist > 22 || progression > 0.36;
     const rolePassWeight = isDirect
       ? weights.passDirect * dutyRisk * (carrier.instructions?.moreDirectPasses ? 1.25 : 1.0)
       : weights.passShort * playOutBonus;
@@ -1046,12 +1088,12 @@ export function decideOnBallAction(
     else if (tactic.instructions.focusPlay === 'MIDDLE' && Math.abs(mate.y - GOAL_Y_CENTER) < 16) flankBonus = 1.15;
 
     const score =
-      (1.12 +
-        distFit * 0.72 +
-        progression * 0.62 * mentalityRisk +
-        clampNumber(matePressure.nearestDefenderDist / 10, 0, 0.7) -
-        laneRisk * 1.95 -
-        matePressure.pressure * 0.6 +
+      (cfg.passBaseScore +
+        distFit * cfg.passDistFitWeight +
+        progression * 0.72 * mentalityRisk +
+        clampNumber(matePressure.nearestDefenderDist / 12, 0, 0.45) -
+        laneRisk * cfg.passLaneRiskPenalty -
+        matePressure.pressure * 0.42 +
         tacticalPrepBonus) *
         rolePassWeight *
         passVisionFactor *
@@ -1071,23 +1113,23 @@ export function decideOnBallAction(
   }
 
   // 4. Evaluate Dribble (carry forward into open space when defenders aren't closing tightly)
-  if (carrier.position !== 'GK' && attX < 96) {
+  if (carrier.position !== 'GK' && attX < 98) {
     const dirToGoalX = goalX - carrier.x;
     const dirToGoalY = (GOAL_Y_CENTER - carrier.y) * 0.35;
     const norm = Math.hypot(dirToGoalX, dirToGoalY) || 1;
     const ddx = dirToGoalX / norm;
     const ddy = dirToGoalY / norm;
 
-    const spaceBonus = clampNumber((nearestDefenderDist - 3.6) / 6.5, 0, 1.0);
-    const dribbleSkill = 0.72 + ((carrier.effDribbling * 0.6 + carrier.effPace * 0.4) / 20) * 0.56;
+    const spaceBonus = clampNumber((nearestDefenderDist - 2.6) / 6.0, 0, 1.0);
+    const dribbleSkill = 0.74 + ((carrier.effDribbling * 0.6 + carrier.effPace * 0.4) / 20) * 0.56;
     const instrDribble = carrier.instructions?.dribbleMore ? 1.25 : 1.0;
 
     const dribbleScore =
-      (0.62 + spaceBonus * 0.72 - pressure * 0.95) *
+      (cfg.dribbleBaseScore + spaceBonus * cfg.dribbleSpaceWeight - pressure * cfg.dribblePressurePenalty) *
         weights.dribble *
         dribbleSkill *
         instrDribble +
-      rng.float(0, 0.2);
+      rng.float(0, 0.24);
 
     if (dribbleScore > bestScore) {
       bestScore = dribbleScore;
@@ -1109,7 +1151,7 @@ export function decideOnBallAction(
   // 6. Evaluate Hold / Scan (realistic tempo pacing before distributing when unpressured)
   if (carrier.position !== 'GK' && pressure < 0.36 && nearestDefenderDist > 3.6) {
     const holdScore =
-      (1.12 - pressure * 1.3) * weights.hold + rng.float(0, 0.34);
+      (cfg.holdBaseScore - pressure * 0.85) * weights.hold + rng.float(0, 0.26);
     if (holdScore > bestScore) {
       bestScore = holdScore;
       bestDecision = { type: 'HOLD' };
@@ -1151,8 +1193,11 @@ function computePassLaneBlocked(
   return maxRisk;
 }
 
-export function getTempoCooldownBase(tempo: TempoLevel): number {
-  return Math.round(32 * TEMPO_COOLDOWN_MULT[tempo]);
+export function getTempoCooldownBase(
+  tempo: TempoLevel,
+  config: MatchEngineConfig = DEFAULT_MATCH_CONFIG,
+): number {
+  return Math.round(config.live.tempoCooldownBase * TEMPO_COOLDOWN_MULT[tempo]);
 }
 
 export function toPlayerFrame(
