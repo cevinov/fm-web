@@ -12,6 +12,7 @@ import type {
   TeamMatchStats,
 } from '../types/match.js';
 import type { Mentality, PlayerRoleId, Tactic, TacticSlot } from '../types/tactics.js';
+import { DEFAULT_MATCH_CONFIG, type MatchEngineConfig } from './config.js';
 import { computeEffectiveAttribute, computeMatchReadiness } from './readiness.js';
 
 export interface BackgroundMatchInput {
@@ -27,6 +28,7 @@ export interface BackgroundMatchInput {
   isBigMatch?: boolean;
   attendanceRatio?: number;
   weather?: 'CLEAR' | 'RAIN' | 'WINDY';
+  config?: MatchEngineConfig;
 }
 
 interface SimPlayerState {
@@ -54,6 +56,7 @@ interface SimPlayerState {
   bigChancesCreated: number;
   bigChancesMissed: number;
   goalsConceded: number;
+  ownGoals: number;
   penaltiesMissed: number;
   yellowCards: number;
   redCard: boolean;
@@ -327,6 +330,7 @@ function createSimPlayer(
     bigChancesCreated: 0,
     bigChancesMissed: 0,
     goalsConceded: 0,
+    ownGoals: 0,
     penaltiesMissed: 0,
     yellowCards: 0,
     redCard: false,
@@ -349,6 +353,8 @@ function computeTeamProfile(
   active: readonly SimPlayerState[],
   tactic: Tactic,
   readiness: MatchReadinessContext,
+  weather: 'CLEAR' | 'RAIN' | 'WINDY',
+  config: MatchEngineConfig,
 ): TeamProfile {
   let midSum = 0;
   let midWeight = 0;
@@ -449,7 +455,23 @@ function computeTeamProfile(
             : 0;
 
   const avgPass = outfieldCount > 0 ? passSum / outfieldCount : 11;
-  const passPrecision = clamp(0.71 + (avgPass - 10) * 0.015 + shortBoost + (readiness.cohesionMultiplier - 1) * 0.25, 0.58, 0.92);
+  const weatherPassPenalty =
+    weather === 'RAIN'
+      ? -0.014
+      : weather === 'WINDY' &&
+          (tactic.instructions.passingDirectness === 'MORE_DIRECT' ||
+            tactic.instructions.passingDirectness === 'MUCH_MORE_DIRECT')
+        ? -0.02
+        : 0;
+  const passPrecision = clamp(
+    config.resolver.basePassPrecision +
+      (avgPass - 10) * 0.014 +
+      shortBoost +
+      weatherPassPenalty +
+      (readiness.cohesionMultiplier - 1) * 0.22,
+    0.6,
+    0.92,
+  );
 
   return {
     midControl: baseMid * manFactor * cohesionFactor * (1 + homeMod * 0.65),
@@ -491,10 +513,14 @@ function pickWeightedPlayer(
   return candidates.find((c) => c.onPitch) ?? null;
 }
 
+function isDefensiveBackPos(pos: PositionCode): boolean {
+  return pos === 'GK' || pos === 'DC' || pos === 'DL' || pos === 'DR' || pos === 'WBL' || pos === 'WBR';
+}
+
 function computePlayerRating(p: SimPlayerState, teamGoals: number, oppGoals: number): number {
   const resultBonus = teamGoals > oppGoals ? 0.25 : teamGoals < oppGoals ? -0.15 : 0.05;
   const cleanSheetBonus =
-    oppGoals === 0 && p.minutes >= 30 && (p.position === 'GK' || p.position === 'DC')
+    oppGoals === 0 && p.minutes >= 30 && isDefensiveBackPos(p.position)
       ? 0.45
       : 0;
   const passBonus = Math.min(0.45, p.passesCompleted * 0.012);
@@ -513,6 +539,7 @@ function computePlayerRating(p: SimPlayerState, teamGoals: number, oppGoals: num
     p.bigChancesCreated * 0.22 +
     p.shotsOnTarget * 0.12 -
     p.goalsConceded * 0.22 -
+    p.ownGoals * 0.9 -
     p.yellowCards * 0.25 -
     (p.redCard ? 1.4 : 0) -
     p.penaltiesMissed * 0.6 -
@@ -528,6 +555,8 @@ function computePlayerRating(p: SimPlayerState, teamGoals: number, oppGoals: num
  */
 export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport {
   const rng = createRng(input.seed);
+  const config = input.config ?? DEFAULT_MATCH_CONFIG;
+  const resCfg = config.resolver;
   const isDerby = input.isDerby ?? (input.homeClub.rivalClubIds?.includes(input.awayClub.id) ?? false);
   const isBigMatch = input.isBigMatch ?? false;
   const attendanceRatio =
@@ -582,11 +611,15 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
     type: MatchEventType,
     highlightLevel: 'key' | 'extended' | 'none',
     data: { playerId?: string; secondaryPlayerId?: string; xg?: number; text: string },
+    addedTime?: number,
   ): void => {
     eventSeq++;
+    const displayMin = minute > 90 ? 90 : minute;
+    const computedAdded = minute > 90 ? minute - 90 : addedTime;
     events.push({
       id: `${input.fixtureId}-ev-${eventSeq}`,
-      minute,
+      minute: displayMin,
+      addedTime: computedAdded && computedAdded > 0 ? computedAdded : undefined,
       tick: minute * 600,
       side,
       type,
@@ -657,21 +690,24 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
     return true;
   };
 
-  let homeProfile = computeTeamProfile(homeActive, homeSel.tactic, homeReadiness);
-  let awayProfile = computeTeamProfile(awayActive, awaySel.tactic, awayReadiness);
+  let homeProfile = computeTeamProfile(homeActive, homeSel.tactic, homeReadiness, weather, config);
+  let awayProfile = computeTeamProfile(awayActive, awaySel.tactic, awayReadiness, weather, config);
 
-  for (let minute = 1; minute <= 90; minute++) {
+  let addedMinutes = rng.int(2, 4);
+  let stoppageEventsBudget = 0;
+
+  for (let minute = 1; minute <= 90 + addedMinutes; minute++) {
     // Recompute team profiles every 6 minutes (and at half-time) to capture fatigue & subs
     if (minute === 1 || minute === 46 || minute % 6 === 0) {
-      homeProfile = computeTeamProfile(homeActive, homeSel.tactic, homeReadiness);
-      awayProfile = computeTeamProfile(awayActive, awaySel.tactic, awayReadiness);
+      homeProfile = computeTeamProfile(homeActive, homeSel.tactic, homeReadiness, weather, config);
+      awayProfile = computeTeamProfile(awayActive, awaySel.tactic, awayReadiness, weather, config);
     }
 
     // 1. Minutes played & condition drain
     for (const side of ['home', 'away'] as const) {
       const team = side === 'home' ? homeActive : awayActive;
       const profile = side === 'home' ? homeProfile : awayProfile;
-      const pressDrain = 1 + (profile.pressingFactor - 1) * 0.28;
+      const pressDrain = 1 + (profile.pressingFactor - 1) * 0.34;
       for (let i = 0; i < team.length; i++) {
         const p = team[i];
         if (!p.onPitch) continue;
@@ -700,6 +736,8 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
           p.injured = true;
           p.onPitch = false;
           injuries.push({ playerId: p.player.id, days, type: entry.type });
+          stoppageEventsBudget += 1;
+          addedMinutes = Math.min(7, 2 + Math.floor(stoppageEventsBudget / 2));
           pushEvent(minute, side, 'INJURY', 'key', {
             playerId: p.player.id,
             text: `Injury! ${p.player.shortName} picks up a ${entry.type}.`,
@@ -712,24 +750,46 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
       }
     }
 
-    // 3. Tactical substitutions (58'..86')
+    // 3. Scoreline-aware tactical substitutions (58'..86')
     if (minute >= 58 && minute <= 86 && minute % 3 === 0) {
       for (const side of ['home', 'away'] as const) {
         if (subsUsed[side] >= 5) continue;
-        if (rng.next() > 0.36) continue;
+        const scoreDiff = side === 'home' ? homeGoals - awayGoals : awayGoals - homeGoals;
+        const urgencySubProb = scoreDiff < 0 ? 0.46 : scoreDiff > 1 ? 0.34 : 0.36;
+        if (rng.next() > urgencySubProb) continue;
         const team = side === 'home' ? homeActive : awayActive;
         const candidates = team
           .filter((p) => p.onPitch && p.position !== 'GK')
-          .sort((a, b) => (a.condition - a.yellowCards * 8) - (b.condition - b.yellowCards * 8));
-        if (candidates.length > 0 && (candidates[0].condition < 78 || minute >= 72)) {
-          performSubstitution(side, candidates[0], minute);
+          .sort((a, b) => {
+            const aScore =
+              a.condition -
+              a.yellowCards * 9 +
+              (scoreDiff < 0 ? (a.depth < 0.48 ? -6 : 4) : scoreDiff === 1 && minute >= 72 ? (a.depth > 0.6 ? -6 : 4) : 0);
+            const bScore =
+              b.condition -
+              b.yellowCards * 9 +
+              (scoreDiff < 0 ? (b.depth < 0.48 ? -6 : 4) : scoreDiff === 1 && minute >= 72 ? (b.depth > 0.6 ? -6 : 4) : 0);
+            return aScore - bScore;
+          });
+        if (candidates.length > 0 && (candidates[0].condition < 78 || minute >= 70)) {
+          if (performSubstitution(side, candidates[0], minute)) {
+            stoppageEventsBudget += 0.45;
+            addedMinutes = Math.min(7, 2 + Math.floor(stoppageEventsBudget / 2));
+          }
         }
       }
     }
 
-    // 4. Midfield possession, passes, tackles, fouls & cards
+    // 4. Midfield possession, passes, tackles, fouls & cards (with late game-state urgency)
+    const homeScoreDiff = homeGoals - awayGoals;
+    const gamePossTilt =
+      minute >= 65 && homeScoreDiff < 0
+        ? 0.03
+        : minute >= 65 && homeScoreDiff > 0
+          ? -0.025
+          : 0;
     const midDiff = homeProfile.midControl - awayProfile.midControl;
-    const homeShare = clamp(0.5 + midDiff * 0.024 + rng.gaussian(0, 0.03), 0.24, 0.76);
+    const homeShare = clamp(0.5 + midDiff * 0.022 + gamePossTilt + rng.gaussian(0, 0.035), 0.25, 0.75);
     const awayShare = 1 - homeShare;
     stats.home.possessionUnits += homeShare;
     stats.away.possessionUnits += awayShare;
@@ -738,24 +798,75 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
       const ownProfile = side === 'home' ? homeProfile : awayProfile;
       const oppProfile = side === 'home' ? awayProfile : homeProfile;
       const ownTactic = side === 'home' ? homeSel.tactic : awaySel.tactic;
+      const oppTactic = side === 'home' ? awaySel.tactic : homeSel.tactic;
       const ownTeam = side === 'home' ? homeActive : awayActive;
       const oppTeam = side === 'home' ? awayActive : homeActive;
       const share = side === 'home' ? homeShare : awayShare;
+      const sideScoreDiff = side === 'home' ? homeScoreDiff : -homeScoreDiff;
 
-      const tempoMult = TEMPO_PASS_MULT[ownTactic.instructions.tempo] ?? 1.0;
-      const passAttempts = Math.max(1, Math.round(9.4 * share * tempoMult + rng.gaussian(0, 1.2)));
-      const pressDisruption = (oppProfile.pressingFactor - 1.0) * 0.035;
-      const compRate = clamp(ownProfile.passPrecision - pressDisruption, 0.55, 0.93);
+      const gameTempoMult =
+        minute >= 65 && sideScoreDiff < 0
+          ? 1.09
+          : minute >= 74 && sideScoreDiff === 1
+            ? 0.9
+            : 1.0;
+      const tempoMult = (TEMPO_PASS_MULT[ownTactic.instructions.tempo] ?? 1.0) * gameTempoMult;
+      const passAttempts = Math.max(
+        2,
+        Math.round(resCfg.passAttemptsPerMinBase * share * tempoMult + rng.gaussian(0, 1.2)),
+      );
+      const pressDisruption = (oppProfile.pressingFactor - 1.0) * 0.028;
+      const compRate = clamp(ownProfile.passPrecision - pressDisruption, 0.58, 0.93);
       const passCompleted = Math.min(passAttempts, Math.round(passAttempts * compRate));
 
       stats[side].passesAttempted += passAttempts;
       stats[side].passesCompleted += passCompleted;
 
-      // Credit individual passes to a representative midfielder/defender
-      const passer = pickWeightedPlayer(ownTeam, (p) => (p.position === 'GK' ? 0.3 : 1.0 + p.effPass * 0.1), rng);
-      if (passer) {
-        passer.passesAttempted += passAttempts;
-        passer.passesCompleted += passCompleted;
+      // Distribute individual passes realistically across 3 players instead of dumping all on 1 player
+      const chunks = Math.min(3, passAttempts);
+      let remAtt = passAttempts;
+      let remCmp = passCompleted;
+      for (let c = 0; c < chunks; c++) {
+        const takeAtt = c === chunks - 1 ? remAtt : Math.max(1, Math.round(remAtt / (chunks - c)));
+        const takeCmp =
+          c === chunks - 1
+            ? remCmp
+            : Math.min(takeAtt, Math.round(takeAtt * compRate));
+        const passer = pickWeightedPlayer(
+          ownTeam,
+          (p) =>
+            p.position === 'GK'
+              ? 0.35
+              : (p.depth >= 0.25 && p.depth <= 0.65 ? 1.35 : 0.9) * (0.6 + p.effPass * 0.06),
+          rng,
+        );
+        if (passer) {
+          passer.passesAttempted += takeAtt;
+          passer.passesCompleted += takeCmp;
+        }
+        remAtt -= takeAtt;
+        remCmp -= takeCmp;
+      }
+
+      // Open-play deflected crosses / blocked attacks generating realistic corners (~10/match)
+      const widthCornerMult =
+        ownTactic.instructions.width === 'WIDE'
+          ? 1.18
+          : ownTactic.instructions.width === 'FAIRLY_WIDE'
+            ? 1.08
+            : ownTactic.instructions.width === 'FAIRLY_NARROW'
+              ? 0.88
+              : 1.0;
+      const cornerProb =
+        resCfg.baseOpenPlayCornerProbPerMin *
+        (0.55 + share * 0.9) *
+        widthCornerMult *
+        (minute >= 65 && sideScoreDiff < 0 ? 1.25 : 1.0);
+      if (rng.next() < cornerProb) {
+        stats[side].corners++;
+        pushEvent(minute, side, 'CORNER', 'none', {
+          text: `Corner kick for ${side === 'home' ? input.homeClub.shortName : input.awayClub.shortName}.`,
+        });
       }
 
       // Defensive tackle / interception rolls
@@ -775,20 +886,29 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
         }
       }
 
-      // Foul & disciplinary card rolls
+      // Foul & disciplinary card rolls (with derby heat & chasing desperation)
       const tackleAgg =
         ownTactic.instructions.tacklingIntensity === 'GET_STUCK_IN'
           ? 1.25
           : ownTactic.instructions.tacklingIntensity === 'STAY_ON_FEET'
             ? 0.78
             : 1.0;
-      const foulProb = 0.115 * ownProfile.pressingFactor * tackleAgg;
+      const derbyMult = isDerby ? 1.14 : 1.0;
+      const desperationMult = minute >= 72 && sideScoreDiff < 0 ? 1.12 : 1.0;
+      const rainSlipMult = weather === 'RAIN' ? 1.08 : 1.0;
+      const foulProb =
+        resCfg.foulBaseProbPerMin *
+        ownProfile.pressingFactor *
+        tackleAgg *
+        derbyMult *
+        desperationMult *
+        rainSlipMult;
       if (rng.next() < foulProb) {
         const fouler = pickWeightedPlayer(
           ownTeam,
           (p) => {
             if (p.position === 'GK') return 0.02;
-            const cautionScale = p.yellowCards > 0 ? 0.38 : 1.0;
+            const cautionScale = p.yellowCards > 0 ? 0.36 : 1.0;
             return (p.effAggression * 0.12 + (p.depth < 0.65 ? 1.2 : 0.7)) * cautionScale;
           },
           rng,
@@ -797,7 +917,12 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
           fouler.foulsCommitted++;
           stats[side].fouls++;
           const cardRoll = rng.next();
-          if (cardRoll < 0.155 * tackleAgg) {
+          const cardThreshold =
+            resCfg.yellowCardPerFoulProb *
+            tackleAgg *
+            (isDerby ? 1.15 : 1.0) *
+            (fouler.yellowCards > 0 ? 0.38 : 1.0);
+          if (cardRoll < cardThreshold) {
             fouler.yellowCards++;
             stats[side].yellowCards++;
             pushEvent(minute, side, 'YELLOW_CARD', 'extended', {
@@ -808,15 +933,19 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
               fouler.redCard = true;
               fouler.onPitch = false;
               stats[side].redCards++;
+              stoppageEventsBudget += 0.8;
+              addedMinutes = Math.min(7, 2 + Math.floor(stoppageEventsBudget / 2));
               pushEvent(minute, side, 'RED_CARD', 'key', {
                 playerId: fouler.player.id,
                 text: `Second yellow! ${fouler.player.shortName} is sent off.`,
               });
             }
-          } else if (cardRoll > 0.9982) {
+          } else if (cardRoll > resCfg.straightRedThreshold) {
             fouler.redCard = true;
             fouler.onPitch = false;
             stats[side].redCards++;
+            stoppageEventsBudget += 1.0;
+            addedMinutes = Math.min(7, 2 + Math.floor(stoppageEventsBudget / 2));
             pushEvent(minute, side, 'RED_CARD', 'key', {
               playerId: fouler.player.id,
               text: `Straight red card! ${fouler.player.shortName} is dismissed.`,
@@ -825,13 +954,38 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
         }
       }
 
-      // Offside check
-      if (rng.next() < 0.021) {
+      // Dynamic offside check driven by opponent defensive line & attacker pace
+      const oppLineOffsideMult =
+        oppTactic.instructions.defensiveLine === 'MUCH_HIGHER'
+          ? 1.45
+          : oppTactic.instructions.defensiveLine === 'HIGHER'
+            ? 1.2
+            : oppTactic.instructions.defensiveLine === 'LOWER'
+              ? 0.72
+              : oppTactic.instructions.defensiveLine === 'MUCH_LOWER'
+                ? 0.55
+                : 1.0;
+      const offsideProb =
+        resCfg.baseOffsideProbPerMin *
+        oppLineOffsideMult *
+        clamp(1 + (ownProfile.attackPace - oppProfile.defPace) * 0.04, 0.75, 1.35);
+      if (rng.next() < offsideProb) {
         stats[side].offsides++;
+        const flagged = pickWeightedPlayer(
+          ownTeam,
+          (p) => (p.position === 'GK' ? 0 : Math.max(0.05, p.depth - 0.35)),
+          rng,
+        );
+        if (flagged) {
+          pushEvent(minute, side, 'OFFSIDE', 'none', {
+            playerId: flagged.player.id,
+            text: `Flag up! ${flagged.player.shortName} caught offside.`,
+          });
+        }
       }
     }
 
-    // 5. Attack & shot generation for both sides
+    // 5. Attack & shot generation for both sides (with game-state urgency)
     for (const side of ['home', 'away'] as const) {
       const oppSide: MatchSide = side === 'home' ? 'away' : 'home';
       const ownProfile = side === 'home' ? homeProfile : awayProfile;
@@ -843,14 +997,19 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
       const oppTeam = side === 'home' ? awayActive : homeActive;
       const oppGk = oppTeam.find((p) => p.onPitch && p.position === 'GK') ?? oppTeam.find((p) => p.onPitch);
 
+      const sideScoreDiff = side === 'home' ? homeGoals - awayGoals : awayGoals - homeGoals;
       const ownAttComposite = ownProfile.attackCreation * 0.55 + ownProfile.finishingQuality * 0.45;
       const oppDefComposite = oppProfile.defSolidity * 0.78 + oppProfile.gkQuality * 0.22;
       const attGap = ownAttComposite - oppDefComposite;
       const mGap = ownProfile.midControl - oppProfile.midControl;
-      const homeBoost = (ownReadiness.homeAdvantageMultiplier - 1.0) * 1.45;
+      const homeBoost = (ownReadiness.homeAdvantageMultiplier - 1.0) * resCfg.homeAdvantageScale;
 
-      const mentShot = MENTALITY_SHOT_OFFSET[ownTactic.mentality] ?? 0;
-      const oppMentDef = MENTALITY_DEF_EXPOSURE[oppTactic.mentality] ?? 0;
+      const mentShot =
+        (MENTALITY_SHOT_OFFSET[ownTactic.mentality] ?? 0) +
+        (minute >= 62 && sideScoreDiff < 0 ? 0.14 : minute >= 74 && sideScoreDiff === 1 ? -0.11 : 0);
+      const oppMentDef =
+        (MENTALITY_DEF_EXPOSURE[oppTactic.mentality] ?? 0) +
+        (minute >= 62 && sideScoreDiff > 0 ? 0.1 : minute >= 74 && sideScoreDiff < 0 ? -0.07 : 0);
 
       // High line exposed by pacy attackers
       const highLineFactor =
@@ -864,8 +1023,19 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
       const paceBonus = clamp((ownProfile.attackPace - oppProfile.defPace) * highLineFactor, -0.08, 0.14);
 
       const shotProb =
-        0.116 *
-        Math.exp(clamp(0.092 * attGap + 0.048 * mGap + homeBoost + mentShot + oppMentDef + paceBonus, -1.3, 1.15));
+        resCfg.shotBaseProbPerMin *
+        Math.exp(
+          clamp(
+            resCfg.attGapSlope * attGap +
+              resCfg.midGapSlope * mGap +
+              homeBoost +
+              mentShot +
+              oppMentDef +
+              paceBonus,
+            -1.3,
+            1.15,
+          ),
+        );
 
       if (rng.next() < shotProb) {
         const isSetPiece = rng.next() < 0.14 + Math.max(0, ownReadiness.setPieceBonus) * 0.3;
@@ -954,9 +1124,15 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
         if (outcomeRoll < goalProb) {
           stats[side].shotsOnTarget++;
           shooter.shotsOnTarget++;
-          shooter.goals++;
-          if (assister) assister.assists++;
-          if (oppGk) oppGk.goalsConceded++;
+          const isOwnGoal =
+            !isPenalty && !isLongShot && rng.next() < resCfg.ownGoalOnBoxShotProb;
+          const unluckyDef = isOwnGoal
+            ? pickWeightedPlayer(
+                oppTeam,
+                (p) => (p.onPitch && isDefensiveBackPos(p.position) && p.position !== 'GK' ? 1.5 : 0.1),
+                rng,
+              )
+            : null;
 
           if (side === 'home') {
             homeGoals++;
@@ -965,15 +1141,34 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
             awayGoals++;
             homeMomentum = clamp(homeMomentum - 22, -100, 100);
           }
+          stoppageEventsBudget += 0.65;
+          addedMinutes = Math.min(7, 2 + Math.floor(stoppageEventsBudget / 2));
 
-          pushEvent(minute, side, 'GOAL', 'key', {
-            playerId: shooter.player.id,
-            secondaryPlayerId: assister?.player.id,
-            xg: roundedXg,
-            text: assister
-              ? `GOAL! ${shooter.player.shortName} finishes after a pass from ${assister.player.shortName} (${homeGoals}-${awayGoals}).`
-              : `GOAL! ${shooter.player.shortName} finds the net (${homeGoals}-${awayGoals}).`,
-          });
+          for (let d = 0; d < oppTeam.length; d++) {
+            if (oppTeam[d].onPitch && isDefensiveBackPos(oppTeam[d].position)) {
+              oppTeam[d].goalsConceded++;
+            }
+          }
+
+          if (isOwnGoal && unluckyDef) {
+            unluckyDef.ownGoals++;
+            pushEvent(minute, side, 'OWN_GOAL', 'key', {
+              playerId: unluckyDef.player.id,
+              xg: roundedXg,
+              text: `OWN GOAL! Unfortunate deflection off ${unluckyDef.player.shortName} (${homeGoals}-${awayGoals}).`,
+            });
+          } else {
+            shooter.goals++;
+            if (assister) assister.assists++;
+            pushEvent(minute, side, 'GOAL', 'key', {
+              playerId: shooter.player.id,
+              secondaryPlayerId: assister?.player.id,
+              xg: roundedXg,
+              text: assister
+                ? `GOAL! ${shooter.player.shortName} finishes after a pass from ${assister.player.shortName} (${homeGoals}-${awayGoals}).`
+                : `GOAL! ${shooter.player.shortName} finds the net (${homeGoals}-${awayGoals}).`,
+            });
+          }
         } else {
           const onTargetRate = isPenalty ? 0.85 : isLongShot ? 0.25 : 0.34;
           const onTargetProb = clamp(onTargetRate + (shooter.effFinish - 12) * 0.012, 0.16, 0.9);
@@ -1020,7 +1215,7 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
                 text: `${shooter.player.shortName} fires off target.`,
               });
             }
-            if (rng.next() < 0.24) {
+            if (rng.next() < resCfg.cornerOnOffTargetProb) {
               stats[side].corners++;
             }
           }
@@ -1036,12 +1231,12 @@ export function resolveBackgroundMatch(input: BackgroundMatchInput): MatchReport
     }
 
     homeMomentum = homeMomentum * 0.94 + (homeShare - 0.5) * 18;
-    momentumTimeline.push({ minute, homeMomentum: round1(clamp(homeMomentum, -100, 100)) });
+    momentumTimeline.push({ minute: Math.min(90, minute), homeMomentum: round1(clamp(homeMomentum, -100, 100)) });
   }
 
   pushEvent(90, 'neutral', 'FULL_TIME', 'none', {
     text: `Full-time: ${input.homeClub.shortName} ${homeGoals}-${awayGoals} ${input.awayClub.shortName}.`,
-  });
+  }, addedMinutes);
 
   const totalPoss = stats.home.possessionUnits + stats.away.possessionUnits;
   const homePossPct = totalPoss > 0 ? round1((stats.home.possessionUnits / totalPoss) * 100) : 50;

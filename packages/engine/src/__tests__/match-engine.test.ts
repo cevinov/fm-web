@@ -335,12 +335,18 @@ describe('LiveMatchSession (22-agent 2D engine)', () => {
     expect(htSession.getSnapshot().subWindowsUsed.home).toBe(0);
 
     // Advance into 2nd half and use remaining 3 subs across 3 separate windows -> total 5 subs allowed
+    const usedOut = new Set([homeTactic.slots[1].playerId, homeTactic.slots[2].playerId]);
     for (let i = 0; i < 3; i++) {
       for (let t = 0; t < 600; t++) htSession.stepTick();
+      const onPitchHome = new Set(
+        htSession.getSnapshot().latestFrame.players.filter((p) => p.clubSide === 'home').map((p) => p.playerId),
+      );
+      const outId = homeTactic.slots.find((s) => !usedOut.has(s.playerId) && onPitchHome.has(s.playerId))!.playerId;
+      usedOut.add(outId);
       const subRes = htSession.applyCommand({
         type: 'substitute',
         side: 'home',
-        outPlayerId: homeTactic.slots[i + 3].playerId,
+        outPlayerId: outId,
         inPlayerId: homeTactic.benchIds[i + 2],
       });
       expect(subRes.ok).toBe(true);

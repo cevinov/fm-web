@@ -118,6 +118,8 @@ export type {
 } from './tactics/roles.js';
 
 export { computeMatchReadiness, computeEffectiveAttribute } from './match/readiness.js';
+export { DEFAULT_MATCH_CONFIG } from './match/config.js';
+export type { MatchEngineConfig } from './match/config.js';
 export {
   PITCH_LENGTH,
   PITCH_WIDTH,
