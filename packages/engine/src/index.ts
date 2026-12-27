@@ -143,7 +143,7 @@ export type {
   SeasonClubTransfer,
   SeasonRolloverResult,
 } from './season/standings.js';
-export { advanceOneDay, applyMatchReportToWorld } from './season/day-tick.js';
+export { advanceOneDay, applyMatchReportToWorld, applyPostMatchPressIfNeeded } from './season/day-tick.js';
 export type { DayTickStopReason, DayTickResult } from './season/day-tick.js';
 
 export { FREE_AGENT_CLUB_ID } from './types/transfers.js';
@@ -345,3 +345,84 @@ export {
   findAvailableTakeoverClubs,
   takeOverClubAfterSacking,
 } from './season/manager-performance.js';
+
+export type {
+  PlayerPromiseType,
+  PlayerPromiseStatus,
+  PlayerPromise,
+  HierarchyTier,
+  HierarchyEntry,
+  LockerRoomSummary,
+  PlayerConcernType,
+  PlayerConcernSeverity,
+  PlayerConcernStatus,
+  PlayerConcern,
+  DynamicsEventType,
+  DynamicsEvent,
+  PlayerChatTopic,
+  PlayerChatOptionTone,
+  PlayerChatOption,
+  PlayerChatResult,
+  TeamMeetingTone,
+  TeamMeetingResult,
+  PressConferenceKind,
+  PressConferenceStatus,
+  PressOptionTone,
+  PressQuestionCategory,
+  PressQuestionOption,
+  PressQuestion,
+  PressConference,
+  PressResolutionResult,
+  BoardRequestType,
+  BoardRequestStatus,
+  BoardRequest,
+  BoardEvaluationResult,
+  JobVacancyStatus,
+  JobInterviewOption,
+  JobInterviewQuestion,
+  JobVacancy,
+  ManagerHistoryReason,
+  ManagerHistoryEntry,
+  M4WorldFields,
+} from './types/m4.js';
+
+export {
+  EXPECTED_MINUTES_SHARE,
+  PLAYER_CHAT_COOLDOWN_DAYS,
+  TEAM_MEETING_COOLDOWN_DAYS,
+  computeLockerRoomHierarchy,
+  evaluatePlayingTimeConcerns,
+  getPlayerChatOptions,
+  conductPlayerChat,
+  holdTeamMeeting,
+} from './dynamics/dynamics.js';
+export type {
+  PlayingTimeEvaluationResult,
+  PlayerChatState,
+} from './dynamics/dynamics.js';
+
+export {
+  generatePressConference,
+  answerPressConference,
+  delegatePressConference,
+} from './media/press.js';
+
+export {
+  BOARD_REQUEST_COOLDOWN_DAYS,
+  computeBoardRequestCost,
+  evaluateBoardRequest,
+  persuadeBoardRequest,
+  processDueBoardRequests,
+} from './board/board.js';
+
+export {
+  ensureVacanciesForUnemployed,
+  processAiManagerChurn,
+  buildJobInterview,
+  evaluateJobInterview,
+  switchUserClub,
+} from './jobs/job-market.js';
+export type {
+  JobInterviewEvaluation,
+  SwitchClubResult,
+} from './jobs/job-market.js';
