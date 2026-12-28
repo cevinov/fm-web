@@ -1,0 +1,10 @@
+node_modules
+.git
+.worktrees
+data
+**/dist
+**/*.test.*
+**/__tests__
+.DS_Store
+coverage
+*.log

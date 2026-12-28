@@ -1,7 +1,8 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { FREE_AGENT_CLUB_ID } from '@fm-web/engine';
 import { apiClient } from './api/client.js';
 import { StatusBanner } from './components/common/StatusBanner.js';
+import { HolidayModal } from './components/holiday/HolidayModal.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { PressConferenceModal } from './components/media/PressConferenceModal.js';
 import { ContractNegotiationModal } from './components/transfers/ContractNegotiationModal.js';
@@ -96,6 +97,13 @@ export function App() {
   const clearStatusBanner = useGameStore((s) => s.clearStatusBanner);
   const openPressModal = useGameStore((s) => s.openPressModal);
   const closePressModal = useGameStore((s) => s.closePressModal);
+  const refreshDashboard = useGameStore((s) => s.refreshDashboard);
+  const loadInbox = useGameStore((s) => s.loadInbox);
+  const loadSavesAndPacks = useGameStore((s) => s.loadSavesAndPacks);
+  const loadCompetitions = useGameStore((s) => s.loadCompetitions);
+  const loadSquad = useGameStore((s) => s.loadSquad);
+
+  const [holidayModalOpen, setHolidayModalOpen] = useState(false);
 
   useEffect(() => {
     void checkAuth();
@@ -173,6 +181,7 @@ export function App() {
       isMatchday={isMatchday}
       onSelectTab={setActiveTab}
       onContinue={() => void continueGame()}
+      onOpenHoliday={() => setHolidayModalOpen(true)}
       continueLabel={continueLabel}
       isContinuing={isContinuing}
       onOpenSaves={openSaveManager}
@@ -252,6 +261,25 @@ export function App() {
         <PressConferenceModal
           conferenceId={pressModalConferenceId}
           onClose={closePressModal}
+        />
+      ) : null}
+      {holidayModalOpen && activeSaveId ? (
+        <HolidayModal
+          saveId={activeSaveId}
+          currentDate={currentDate}
+          onClose={() => setHolidayModalOpen(false)}
+          onCompleted={async () => {
+            setHolidayModalOpen(false);
+            await Promise.all([
+              refreshDashboard(activeSaveId),
+              loadInbox(),
+              loadSavesAndPacks(),
+              activeTab === 'competitions' ? loadCompetitions() : Promise.resolve(),
+              activeTab === 'squad' || activeTab === 'tactics'
+                ? loadSquad()
+                : Promise.resolve(),
+            ]);
+          }}
         />
       ) : null}
       {dashboard?.managerPerformance?.status === 'SACKED' && activeTab !== 'jobs' ? (

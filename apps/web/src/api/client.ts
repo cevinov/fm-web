@@ -1,6 +1,7 @@
 import type {
   ActiveLoan,
   AgreedPlayingTime,
+  AwardRecord,
   BoardEvaluationResult,
   BoardExpectation,
   BoardExpectationStatus,
@@ -14,21 +15,30 @@ import type {
   CoachingMatrixEntry,
   ContractNegotiation,
   ContractNegotiationType,
+  CupCompetition,
+  CupTie,
   DayTickStopReason,
   DevelopmentLogEntry,
   DynamicsEvent,
+  EuropeanStandingRow,
   FfpSummary,
   Fixture,
+  HallOfFameSummary,
   HierarchyEntry,
   HierarchyTier,
+  HolidayModeType,
+  HolidayStopReason,
   InboxMessage,
   InstallmentSchedule,
+  InternationalTournamentSummary,
   JobInterviewQuestion,
   JobVacancy,
   League,
   ManagerHistoryEntry,
   ManagerPerformanceState,
   MaskedPlayerView,
+  MatchAnalyticsSummary,
+  MatchReport,
   MedicalActionType,
   Nation,
   PendingTransfer,
@@ -68,6 +78,7 @@ import type {
   TransferOfferType,
   TransferStatus,
   TransferWindowStatus,
+  TrophyRecord,
   U21Fixture,
   YouthIntakeCandidate,
   YouthIntakeDecision,
@@ -870,6 +881,148 @@ export interface TakeManagerJobResponse {
   clubSlotKey: string;
   club: Club;
   managerState: ManagerPerformanceState;
+}
+
+// --- Milestone 5: Cups, Europe, Awards, Analytics, Holiday, Pack Preview ---
+
+export interface EnrichedCupCompetition extends CupCompetition {
+  nationName?: string;
+  nationCode?: string;
+  winnerClubName?: string;
+  winnerShortName?: string;
+  winnerPrimaryColor?: string;
+  runnerUpClubName?: string;
+  runnerUpShortName?: string;
+  runnerUpPrimaryColor?: string;
+}
+
+export interface EnrichedCupTie extends CupTie {
+  homeClubName: string;
+  homeShortName: string;
+  homePrimaryColor: string;
+  homeSecondaryColor: string;
+  awayClubName: string;
+  awayShortName: string;
+  awayPrimaryColor: string;
+  awaySecondaryColor: string;
+  winnerClubName?: string;
+}
+
+export interface CupsResponse {
+  seasonYear: number;
+  userClubId: string;
+  competitions: EnrichedCupCompetition[];
+  ties: EnrichedCupTie[];
+  nations: Nation[];
+}
+
+export interface EnrichedEuropeanRow extends EuropeanStandingRow {
+  position: number;
+  clubName: string;
+  shortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  leagueId: string;
+  nationId: string;
+  isOuterWorld: boolean;
+}
+
+export interface EuropeResponse {
+  seasonYear: number;
+  userClubId: string;
+  competitions: EnrichedCupCompetition[];
+  standingsByComp: Record<string, EnrichedEuropeanRow[]>;
+  tiesByComp: Record<string, EnrichedCupTie[]>;
+}
+
+export interface EnrichedTrophyRecord extends TrophyRecord {
+  clubName: string;
+  clubShortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+}
+
+export interface EnrichedTopCappedPlayer {
+  playerId: string;
+  caps: number;
+  goals: number;
+  lastCalledUpDate?: string;
+  playerName: string;
+  shortName: string;
+  nationality: string;
+  primaryPosition: string;
+  age: number;
+  clubId: string;
+  clubName: string;
+  clubShortName: string;
+  primaryColor: string;
+}
+
+export interface AwardsResponse {
+  seasonYear: number;
+  userClubId: string;
+  awardsHistory: AwardRecord[];
+  trophies: EnrichedTrophyRecord[];
+  internationalTournaments: InternationalTournamentSummary[];
+  hallOfFame: HallOfFameSummary;
+  topCappedPlayers: EnrichedTopCappedPlayer[];
+}
+
+export interface AnalyticsClubSummary {
+  id: string;
+  name: string;
+  shortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  leagueId: string;
+}
+
+export interface MatchAnalyticsResponse {
+  fixtureId: string;
+  report: MatchReport;
+  analytics: MatchAnalyticsSummary;
+  homeClub: AnalyticsClubSummary;
+  awayClub: AnalyticsClubSummary;
+}
+
+export interface HolidayRequest {
+  mode: HolidayModeType;
+  untilDate?: string;
+  stopOnTransferOffer?: boolean;
+  stopOnCriticalInjury?: boolean;
+  stopOnUltimatumOrSacked?: boolean;
+}
+
+export interface HolidayResponse {
+  ok: boolean;
+  daysAdvanced: number;
+  matchesPlayed: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  stoppedReason: HolidayStopReason;
+  stopDate: string;
+  currentDate: string;
+  seasonComplete: boolean;
+}
+
+export interface PackPreviewSampleClub {
+  name: string;
+  shortName?: string;
+  leagueSlotKey?: string;
+  slotKey?: string;
+  playerCount: number;
+}
+
+export interface PackPreviewResponse {
+  ok: boolean;
+  valid: boolean;
+  clubCount: number;
+  playerCount: number;
+  nations: string[];
+  errors: string[];
+  warnings: string[];
+  sampleClubs: PackPreviewSampleClub[];
 }
 
 /** Structured error thrown by the FM-Web REST client. */
@@ -1739,4 +1892,56 @@ export const apiClient = {
       { method: 'POST' },
     );
   },
+
+  // --- Milestone 5: Cups, Europe, Awards, Analytics, Holiday & Pack Preview ---
+  getCups(saveId: string): Promise<CupsResponse> {
+    return requestJson<CupsResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/cups`,
+    );
+  },
+
+  getEurope(saveId: string): Promise<EuropeResponse> {
+    return requestJson<EuropeResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/europe`,
+    );
+  },
+
+  getAwards(saveId: string): Promise<AwardsResponse> {
+    return requestJson<AwardsResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/awards`,
+    );
+  },
+
+  getMatchAnalytics(saveId: string, fixtureId: string): Promise<MatchAnalyticsResponse> {
+    return requestJson<MatchAnalyticsResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/matches/${encodeURIComponent(fixtureId)}/analytics`,
+    );
+  },
+
+  goOnHoliday(saveId: string, body: HolidayRequest): Promise<HolidayResponse> {
+    return requestJson<HolidayResponse>(
+      `/api/saves/${encodeURIComponent(saveId)}/holiday`,
+      { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+
+  previewPack(
+    file: File,
+    options?: { name?: string; seasonYear?: number },
+  ): Promise<PackPreviewResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (options?.name?.trim()) {
+      formData.append('name', options.name.trim());
+    }
+    if (options?.seasonYear !== undefined && Number.isFinite(options.seasonYear)) {
+      formData.append('seasonYear', String(options.seasonYear));
+    }
+    return requestJson<PackPreviewResponse>('/api/packs/preview', {
+      method: 'POST',
+      body: formData,
+    });
+  },
 };
+
+export const api = apiClient;

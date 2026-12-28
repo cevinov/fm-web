@@ -1,0 +1,16 @@
+services:
+  fm-web:
+    build: .
+    container_name: fm-web
+    restart: unless-stopped
+    ports:
+      - "7779:7779"
+    volumes:
+      - ./data:/app/data
+    environment:
+      NODE_ENV: production
+      FM_PORT: "7779"
+      FM_HOST: "0.0.0.0"
+      FM_DATA_DIR: /app/data
+      FM_WEB_DIST_DIR: /app/apps/web/dist
+      FM_TRUST_PROXY: "true"

@@ -32,6 +32,7 @@ import {
   getPositionBadgeClass,
 } from '../../utils/playerStyles.js';
 import { ClubBadge } from '../common/ClubBadge.js';
+import { MatchAnalyticsMaps } from './MatchAnalyticsMaps.js';
 import { MomentumChart } from './MomentumChart.js';
 import {
   derivePlayerTallies,
@@ -1052,6 +1053,14 @@ export function FullTimeSummary({
         currentMinute={90}
         homeClub={clubMeta.homeClub}
         awayClub={clubMeta.awayClub}
+      />
+
+      <MatchAnalyticsMaps
+        report={report}
+        homeClubName={clubMeta.homeClub.name}
+        awayClubName={clubMeta.awayClub.name}
+        homeColor={clubMeta.homeClub.primaryColor}
+        awayColor={clubMeta.awayClub.primaryColor}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
