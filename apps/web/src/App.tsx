@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { FREE_AGENT_CLUB_ID } from '@fm-web/engine';
 import { apiClient } from './api/client.js';
 import { StatusBanner } from './components/common/StatusBanner.js';
@@ -7,26 +7,57 @@ import { PressConferenceModal } from './components/media/PressConferenceModal.js
 import { ContractNegotiationModal } from './components/transfers/ContractNegotiationModal.js';
 import { TransferNegotiationModal } from './components/transfers/TransferNegotiationModal.js';
 import { SackedModal } from './components/manager/SackedModal.js';
-import { AcademyPage } from './pages/AcademyPage.js';
-import { BoardPage } from './pages/BoardPage.js';
-import { CompetitionsPage } from './pages/CompetitionsPage.js';
-import { DataGuidePage } from './pages/DataGuidePage.js';
-import { DynamicsPage } from './pages/DynamicsPage.js';
-import { FinancesPage } from './pages/FinancesPage.js';
 import { InboxPage } from './pages/InboxPage.js';
-import { JobsPage } from './pages/JobsPage.js';
 import { LoginPage } from './pages/LoginPage.js';
-import { MatchDayPage } from './pages/MatchDayPage.js';
-import { MedicalPage } from './pages/MedicalPage.js';
-import { PlayerProfilePage } from './pages/PlayerProfilePage.js';
 import { SaveManagerPage } from './pages/SaveManagerPage.js';
-import { ScoutingPage } from './pages/ScoutingPage.js';
 import { SquadPage } from './pages/SquadPage.js';
-import { StaffPage } from './pages/StaffPage.js';
-import { TacticsPage } from './pages/TacticsPage.js';
-import { TrainingPage } from './pages/TrainingPage.js';
-import { TransfersPage } from './pages/TransfersPage.js';
 import { useGameStore } from './store/gameStore.js';
+
+const AcademyPage = lazy(() =>
+  import('./pages/AcademyPage.js').then((m) => ({ default: m.AcademyPage })),
+);
+const BoardPage = lazy(() =>
+  import('./pages/BoardPage.js').then((m) => ({ default: m.BoardPage })),
+);
+const CompetitionsPage = lazy(() =>
+  import('./pages/CompetitionsPage.js').then((m) => ({ default: m.CompetitionsPage })),
+);
+const DataGuidePage = lazy(() =>
+  import('./pages/DataGuidePage.js').then((m) => ({ default: m.DataGuidePage })),
+);
+const DynamicsPage = lazy(() =>
+  import('./pages/DynamicsPage.js').then((m) => ({ default: m.DynamicsPage })),
+);
+const FinancesPage = lazy(() =>
+  import('./pages/FinancesPage.js').then((m) => ({ default: m.FinancesPage })),
+);
+const JobsPage = lazy(() =>
+  import('./pages/JobsPage.js').then((m) => ({ default: m.JobsPage })),
+);
+const MatchDayPage = lazy(() =>
+  import('./pages/MatchDayPage.js').then((m) => ({ default: m.MatchDayPage })),
+);
+const MedicalPage = lazy(() =>
+  import('./pages/MedicalPage.js').then((m) => ({ default: m.MedicalPage })),
+);
+const PlayerProfilePage = lazy(() =>
+  import('./pages/PlayerProfilePage.js').then((m) => ({ default: m.PlayerProfilePage })),
+);
+const ScoutingPage = lazy(() =>
+  import('./pages/ScoutingPage.js').then((m) => ({ default: m.ScoutingPage })),
+);
+const StaffPage = lazy(() =>
+  import('./pages/StaffPage.js').then((m) => ({ default: m.StaffPage })),
+);
+const TacticsPage = lazy(() =>
+  import('./pages/TacticsPage.js').then((m) => ({ default: m.TacticsPage })),
+);
+const TrainingPage = lazy(() =>
+  import('./pages/TrainingPage.js').then((m) => ({ default: m.TrainingPage })),
+);
+const TransfersPage = lazy(() =>
+  import('./pages/TransfersPage.js').then((m) => ({ default: m.TransfersPage })),
+);
 
 /**
  * Root FM-Web SPA router coordinating authentication gate, Save/Pack Manager,
@@ -160,52 +191,60 @@ export function App() {
       onSelectSearchStaff={() => setActiveTab('staff')}
       statusBanner={bannerNode}
     >
-      {activeTab === 'inbox' ? <InboxPage /> : null}
-      {activeTab === 'competitions' ? <CompetitionsPage /> : null}
-
-      {activeTab === 'squad' ? (
-        selectedPlayerId && selectedPlayerProfile ? (
-          <PlayerProfilePage
-            player={selectedPlayerProfile}
-            club={
-              selectedPlayerProfile.clubId === FREE_AGENT_CLUB_ID
-                ? null
-                : (selectedPlayerClub ??
-                  (selectedPlayerProfile.clubId === dashboard?.club.id
-                    ? (dashboard?.club ?? null)
-                    : null))
-            }
-            activeConcerns={selectedPlayerConcerns}
-            activePromises={selectedPlayerPromises}
-            onBack={() => void selectPlayer(null)}
-          />
-        ) : selectedPlayerId && playerProfileLoading ? (
+      <Suspense
+        fallback={
           <div className="fm-panel rounded-lg p-8 text-center text-xs text-slate-400">
-            Loading player dossier...
+            Loading module...
           </div>
-        ) : (
-          <SquadPage />
-        )
-      ) : null}
+        }
+      >
+        {activeTab === 'inbox' ? <InboxPage /> : null}
+        {activeTab === 'competitions' ? <CompetitionsPage /> : null}
 
-      {activeTab === 'tactics' ? <TacticsPage /> : null}
-      {activeTab === 'dynamics' ? <DynamicsPage /> : null}
+        {activeTab === 'squad' ? (
+          selectedPlayerId && selectedPlayerProfile ? (
+            <PlayerProfilePage
+              player={selectedPlayerProfile}
+              club={
+                selectedPlayerProfile.clubId === FREE_AGENT_CLUB_ID
+                  ? null
+                  : (selectedPlayerClub ??
+                    (selectedPlayerProfile.clubId === dashboard?.club.id
+                      ? (dashboard?.club ?? null)
+                      : null))
+              }
+              activeConcerns={selectedPlayerConcerns}
+              activePromises={selectedPlayerPromises}
+              onBack={() => void selectPlayer(null)}
+            />
+          ) : selectedPlayerId && playerProfileLoading ? (
+            <div className="fm-panel rounded-lg p-8 text-center text-xs text-slate-400">
+              Loading player dossier...
+            </div>
+          ) : (
+            <SquadPage />
+          )
+        ) : null}
 
-      {activeTab === 'transfers' ? <TransfersPage /> : null}
+        {activeTab === 'tactics' ? <TacticsPage /> : null}
+        {activeTab === 'dynamics' ? <DynamicsPage /> : null}
 
-      {activeTab === 'staff' ? <StaffPage /> : null}
-      {activeTab === 'scouting' ? <ScoutingPage /> : null}
-      {activeTab === 'training' ? <TrainingPage /> : null}
-      {activeTab === 'medical' ? <MedicalPage /> : null}
-      {activeTab === 'academy' ? <AcademyPage /> : null}
+        {activeTab === 'transfers' ? <TransfersPage /> : null}
 
-      {activeTab === 'board' ? <BoardPage /> : null}
-      {activeTab === 'finances' ? <FinancesPage /> : null}
-      {activeTab === 'jobs' ? <JobsPage /> : null}
+        {activeTab === 'staff' ? <StaffPage /> : null}
+        {activeTab === 'scouting' ? <ScoutingPage /> : null}
+        {activeTab === 'training' ? <TrainingPage /> : null}
+        {activeTab === 'medical' ? <MedicalPage /> : null}
+        {activeTab === 'academy' ? <AcademyPage /> : null}
 
-      {activeTab === 'match' ? <MatchDayPage /> : null}
+        {activeTab === 'board' ? <BoardPage /> : null}
+        {activeTab === 'finances' ? <FinancesPage /> : null}
+        {activeTab === 'jobs' ? <JobsPage /> : null}
 
-      {activeTab === 'data-guide' ? <DataGuidePage onOpenPackManager={openSaveManager} /> : null}
+        {activeTab === 'match' ? <MatchDayPage /> : null}
+
+        {activeTab === 'data-guide' ? <DataGuidePage onOpenPackManager={openSaveManager} /> : null}
+      </Suspense>
 
       {transferModalTarget ? <TransferNegotiationModal /> : null}
       {contractModalTarget ? <ContractNegotiationModal /> : null}

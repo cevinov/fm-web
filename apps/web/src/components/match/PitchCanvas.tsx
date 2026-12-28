@@ -175,12 +175,23 @@ export function interpolateMatchFrame(
   prevFrame: MatchTickFrame | null,
   nextFrame: MatchTickFrame,
   alpha: number,
+  allowTurboGlide = false,
 ): {
   ball: { x: number; y: number; z: number; vx: number; vy: number; ownerPlayerId: string | null };
   players: MatchPlayerFrame[];
 } {
   const t = clamp(alpha, 0, 1);
-  if (!prevFrame || prevFrame.tick === nextFrame.tick || Math.abs(nextFrame.tick - prevFrame.tick) > 3) {
+  const tickDelta = prevFrame ? Math.abs(nextFrame.tick - prevFrame.tick) : Infinity;
+  const maxTickDelta = allowTurboGlide ? 80 : 3;
+  const ballJump = prevFrame
+    ? Math.hypot(nextFrame.ball.x - prevFrame.ball.x, nextFrame.ball.y - prevFrame.ball.y)
+    : Infinity;
+  if (
+    !prevFrame ||
+    prevFrame.tick === nextFrame.tick ||
+    tickDelta > maxTickDelta ||
+    (allowTurboGlide && ballJump > 34)
+  ) {
     return {
       ball: {
         x: nextFrame.ball.x,
@@ -204,7 +215,7 @@ export function interpolateMatchFrame(
   for (let i = 0; i < nextFrame.players.length; i++) {
     const nextP = nextFrame.players[i];
     const prevP = prevById.get(nextP.playerId);
-    if (!prevP) {
+    if (!prevP || (allowTurboGlide && Math.hypot(nextP.x - prevP.x, nextP.y - prevP.y) > 20)) {
       players[i] = nextP;
     } else {
       players[i] = {
@@ -752,7 +763,7 @@ export function PitchCanvas({
         }
 
         const t = clamp((now - buf.receivedAtMs) / Math.max(16, buf.durationMs), 0, 1);
-        const interp = interpolateMatchFrame(buf.prevFrame, buf.nextFrame, t);
+        const interp = interpolateMatchFrame(buf.prevFrame, buf.nextFrame, t, true);
         const { scale, offsetX, offsetY, width, height } = metrics;
         const mx = (xm: number) => offsetX + xm * scale;
         const my = (ym: number) => offsetY + ym * scale;

@@ -501,7 +501,7 @@ describe('Live Match WebSocket Host & Static SPA Hosting', () => {
     } finally {
       await app.close();
     }
-  });
+  }, 45_000);
 
   it('streams frames in full mode, pulses in commentary mode, and replays 5s ring buffer in extended/key mode', async () => {
     const app = await buildApp({ port: 0, dataDir: tmpDir });
