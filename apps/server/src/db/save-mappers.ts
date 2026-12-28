@@ -1,6 +1,8 @@
 import type {
   ActiveLoan,
   AgreedPlayingTime,
+  AwardRecord,
+  AwardType,
   BoardExpectation,
   BoardExpectationStatus,
   BoardRequest,
@@ -12,19 +14,26 @@ import type {
   ClubStaffSummary,
   ClubTrainingPlan,
   CoachingCategory,
+  CompetitionKind,
   ContractNegotiation,
   ContractNegotiationStatus,
   ContractNegotiationType,
   ContractTermsProposal,
+  CupCompetition,
+  CupTie,
   DevelopmentLogEntry,
   DynamicsEvent,
   DynamicsEventType,
+  EuropeanQualificationZone,
+  EuropeanStandingRow,
   FinanceCategory,
   FinanceLedgerEntry,
   Fixture,
   InboxCategory,
   InboxMessage,
   InstallmentSchedule,
+  InternationalCapRecord,
+  InternationalTournamentSummary,
   JobInterviewQuestion,
   JobVacancy,
   JobVacancyStatus,
@@ -82,6 +91,7 @@ import type {
   TransferOfferStatus,
   TransferOfferType,
   TransferStatus,
+  TrophyRecord,
   U21Fixture,
   YouthIntakeCandidate,
   YouthIntakeStatus,
@@ -1186,5 +1196,211 @@ export function mapManagerHistoryRow(r: ManagerHistoryRowRecord): ManagerHistory
     won: r.won,
     drawn: r.drawn,
     lost: r.lost,
+  };
+}
+
+// Milestone 5 Row Records & Mappers
+
+export interface CupCompetitionRowRecord {
+  id: string;
+  kind: string;
+  name: string;
+  nation_id: string | null;
+  season_year: number;
+  current_round: number;
+  total_rounds: number;
+  status: string;
+  winner_club_id: string | null;
+  runner_up_club_id: string | null;
+}
+
+export interface CupTieRowRecord {
+  id: string;
+  competition_id: string;
+  kind: string;
+  season_year: number;
+  round_number: number;
+  round_name: string;
+  leg: number;
+  date: string;
+  home_club_id: string;
+  away_club_id: string;
+  status: string;
+  home_goals: number | null;
+  away_goals: number | null;
+  extra_time: number | null;
+  et_home_goals: number | null;
+  et_away_goals: number | null;
+  pen_home_goals: number | null;
+  pen_away_goals: number | null;
+  winner_club_id: string | null;
+  prize_usd: number | null;
+}
+
+export interface EuropeanStandingRowRecord {
+  competition_id: string;
+  season_year: number;
+  club_id: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goals_for: number;
+  goals_against: number;
+  goal_difference: number;
+  points: number;
+  qualified_zone: string;
+}
+
+export interface AwardHistoryRowRecord {
+  id: string;
+  season_year: number;
+  competition_id: string;
+  competition_name: string;
+  award_type: string;
+  winner_id: string;
+  winner_name: string;
+  club_id: string;
+  club_name: string;
+  stat_line: string;
+}
+
+export interface TrophyRowRecord {
+  id: string;
+  club_id: string;
+  manager_name: string;
+  competition_id: string;
+  competition_name: string;
+  kind: string;
+  season_year: number;
+  date: string;
+}
+
+export interface InternationalStatRowRecord {
+  player_id: string;
+  caps: number;
+  goals: number;
+  last_called_up_date: string | null;
+}
+
+export interface InternationalTournamentRowRecord {
+  id: string;
+  season_year: number;
+  name: string;
+  winner_nation: string;
+  runner_up_nation: string;
+  golden_boot_player_name: string;
+  golden_boot_goals: number;
+  summary: string;
+  date: string;
+}
+
+export function mapCupCompetitionRow(r: CupCompetitionRowRecord): CupCompetition {
+  return {
+    id: r.id,
+    kind: r.kind as CompetitionKind,
+    name: r.name,
+    ...(r.nation_id !== null ? { nationId: r.nation_id } : {}),
+    seasonYear: r.season_year,
+    currentRound: r.current_round,
+    totalRounds: r.total_rounds,
+    status: r.status as CupCompetition['status'],
+    ...(r.winner_club_id !== null ? { winnerClubId: r.winner_club_id } : {}),
+    ...(r.runner_up_club_id !== null ? { runnerUpClubId: r.runner_up_club_id } : {}),
+  };
+}
+
+export function mapCupTieRow(r: CupTieRowRecord): CupTie {
+  return {
+    id: r.id,
+    competitionId: r.competition_id,
+    kind: r.kind as CompetitionKind,
+    seasonYear: r.season_year,
+    roundNumber: r.round_number,
+    roundName: r.round_name,
+    leg: (r.leg === 2 ? 2 : 1) as 1 | 2,
+    date: r.date,
+    homeClubId: r.home_club_id,
+    awayClubId: r.away_club_id,
+    status: r.status as CupTie['status'],
+    ...(r.home_goals !== null ? { homeGoals: r.home_goals } : {}),
+    ...(r.away_goals !== null ? { awayGoals: r.away_goals } : {}),
+    ...(r.extra_time !== null ? { extraTime: r.extra_time === 1 } : {}),
+    ...(r.et_home_goals !== null ? { etHomeGoals: r.et_home_goals } : {}),
+    ...(r.et_away_goals !== null ? { etAwayGoals: r.et_away_goals } : {}),
+    ...(r.pen_home_goals !== null ? { penHomeGoals: r.pen_home_goals } : {}),
+    ...(r.pen_away_goals !== null ? { penAwayGoals: r.pen_away_goals } : {}),
+    ...(r.winner_club_id !== null ? { winnerClubId: r.winner_club_id } : {}),
+    ...(r.prize_usd !== null ? { prizeUsd: r.prize_usd } : {}),
+  };
+}
+
+export function mapEuropeanStandingRow(r: EuropeanStandingRowRecord): EuropeanStandingRow {
+  return {
+    competitionId: r.competition_id,
+    seasonYear: r.season_year,
+    clubId: r.club_id,
+    played: r.played,
+    won: r.won,
+    drawn: r.drawn,
+    lost: r.lost,
+    goalsFor: r.goals_for,
+    goalsAgainst: r.goals_against,
+    goalDifference: r.goal_difference,
+    points: r.points,
+    qualifiedZone: r.qualified_zone as EuropeanQualificationZone,
+  };
+}
+
+export function mapAwardHistoryRow(r: AwardHistoryRowRecord): AwardRecord {
+  return {
+    id: r.id,
+    seasonYear: r.season_year,
+    competitionId: r.competition_id,
+    competitionName: r.competition_name,
+    awardType: r.award_type as AwardType,
+    winnerId: r.winner_id,
+    winnerName: r.winner_name,
+    clubId: r.club_id,
+    clubName: r.club_name,
+    statLine: r.stat_line,
+  };
+}
+
+export function mapTrophyRow(r: TrophyRowRecord): TrophyRecord {
+  return {
+    id: r.id,
+    clubId: r.club_id,
+    managerName: r.manager_name,
+    competitionId: r.competition_id,
+    competitionName: r.competition_name,
+    kind: r.kind as TrophyRecord['kind'],
+    seasonYear: r.season_year,
+    date: r.date,
+  };
+}
+
+export function mapInternationalStatRow(r: InternationalStatRowRecord): InternationalCapRecord {
+  return {
+    playerId: r.player_id,
+    caps: r.caps,
+    goals: r.goals,
+    ...(r.last_called_up_date !== null ? { lastCalledUpDate: r.last_called_up_date } : {}),
+  };
+}
+
+export function mapInternationalTournamentRow(
+  r: InternationalTournamentRowRecord,
+): InternationalTournamentSummary {
+  return {
+    id: r.id,
+    seasonYear: r.season_year,
+    name: r.name,
+    winnerNation: r.winner_nation,
+    runnerUpNation: r.runner_up_nation,
+    goldenBootPlayerName: r.golden_boot_player_name,
+    goldenBootGoals: r.golden_boot_goals,
+    summary: r.summary,
+    date: r.date,
   };
 }

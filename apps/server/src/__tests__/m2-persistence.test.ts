@@ -702,7 +702,7 @@ describe('Milestone 2 per-save SQLite persistence & Milestone 1 auto-migration',
     createSaveDb(tmpDir, saveId, world, userClub.id, 'M2 Gaffer');
 
     const meta = getSaveMetaState(tmpDir, saveId);
-    expect(meta.schemaVersion).toBe(4);
+    expect(meta.schemaVersion).toBe(5);
     expect(meta.managerState).toEqual(managerState);
 
     const loaded = loadWorldSnapshot(tmpDir, saveId);
@@ -1039,9 +1039,9 @@ describe('Milestone 2 per-save SQLite persistence & Milestone 1 auto-migration',
     const secondConn = openSaveDb(tmpDir, saveId);
     secondConn.close();
 
-    // Schema version bumped to 2
+    // Schema version bumped to current version
     const metaAfter = getSaveMetaState(tmpDir, saveId);
-    expect(metaAfter.schemaVersion).toBe(4);
+    expect(metaAfter.schemaVersion).toBe(5);
     expect(metaAfter.managerName).toBe('Legacy Boss');
     expect(metaAfter.currentDate).toBe('2025-08-15');
 

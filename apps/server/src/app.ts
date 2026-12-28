@@ -12,9 +12,11 @@ import { InvalidIdError } from './db/paths.js';
 import { closeSaveDbHandles } from './db/save-db.js';
 import { registerAcademyRoutes } from './routes/academy.js';
 import { registerBoardRoutes } from './routes/board.js';
+import { registerCupsEuropeRoutes } from './routes/cups-europe.js';
 import { registerDynamicsRoutes } from './routes/dynamics.js';
 import { registerFinanceRoutes } from './routes/finances.js';
 import { registerGameRoutes } from './routes/game.js';
+import { registerHolidayRoutes } from './routes/holiday.js';
 import { registerJobRoutes } from './routes/jobs.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerPackRoutes } from './routes/packs.js';
@@ -127,6 +129,10 @@ export async function buildApp(
   registerMediaRoutes(app, metaDb, config);
   registerBoardRoutes(app, metaDb, config);
   registerJobRoutes(app, metaDb, config, {
+    onSaveMutated: (saveId) => matchHub.evictSave(saveId),
+  });
+  registerCupsEuropeRoutes(app, metaDb, config);
+  registerHolidayRoutes(app, metaDb, config, {
     onSaveMutated: (saveId) => matchHub.evictSave(saveId),
   });
 

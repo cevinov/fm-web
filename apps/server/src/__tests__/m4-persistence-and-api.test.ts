@@ -139,7 +139,7 @@ describe('Milestone 4: SQLite Schema v4, Migration & REST APIs', () => {
     const vRow = conn1.sqlite
       .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
       .get() as { schema_version: number };
-    expect(vRow.schema_version).toBe(4);
+    expect(vRow.schema_version).toBe(5);
     conn1.close();
 
     // Second open is 100% idempotent and preserves all rows
@@ -284,7 +284,7 @@ describe('Milestone 4: SQLite Schema v4, Migration & REST APIs', () => {
 
     createSaveDb(tmpDir, saveId, world, club.id, 'Boss');
     const meta = getSaveMetaState(tmpDir, saveId);
-    expect(meta.schemaVersion).toBe(4);
+    expect(meta.schemaVersion).toBe(5);
     expect(meta.mediaHeat).toBe(63);
     expect(meta.lastTeamMeetingDate).toBe('2025-07-10');
 
