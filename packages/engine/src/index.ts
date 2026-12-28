@@ -426,3 +426,51 @@ export type {
   JobInterviewEvaluation,
   SwitchClubResult,
 } from './jobs/job-market.js';
+
+export type {
+  CompetitionKind,
+  CupCompetition,
+  CupTie,
+  EuropeanQualificationZone,
+  EuropeanStandingRow,
+  InternationalCapRecord,
+  InternationalTournamentSummary,
+  AwardType,
+  AwardRecord,
+  TrophyRecord,
+  HallOfFameTransferHighlight,
+  HallOfFameSummary,
+  HolidayModeType,
+  HolidayStopReason,
+  HolidayOptions,
+  HolidayResult,
+  MatchShotOutcome,
+  MatchShotPoint,
+  HeatGridCell,
+  ShotZoneBreakdown,
+  MatchAnalyticsSummary,
+} from './types/m5.js';
+
+export {
+  generateDomesticCups,
+  resolveCupTie,
+  advanceCupRound,
+  processDomesticCupDay,
+} from './competitions/cups.js';
+
+export {
+  generateEuropeanCompetitions,
+  computeEuropeanStandings,
+  processEuropeanMatchday,
+} from './competitions/europe.js';
+
+export { processInternationalBreak } from './internationals/internationals.js';
+
+export {
+  computeSeasonAwards,
+  computeHallOfFame,
+} from './awards/awards.js';
+
+export { runHolidayMode } from './season/holiday.js';
+
+export { buildMatchAnalytics } from './match/analytics.js';

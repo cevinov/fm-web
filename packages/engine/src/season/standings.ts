@@ -23,6 +23,10 @@ import { FREE_AGENT_STAFF_CLUB_ID, type U21Fixture } from '../types/m3.js';
 import { createInitialBoardExpectations } from '../world/generator.js';
 import { TOP_FIVE_PYRAMIDS } from '../world/pyramids.js';
 import { scheduleLeagueFixtures } from '../world/scheduler.js';
+import { computeSeasonAwards } from '../awards/awards.js';
+import { generateDomesticCups } from '../competitions/cups.js';
+import { generateEuropeanCompetitions } from '../competitions/europe.js';
+import type { TrophyRecord } from '../types/m5.js';
 
 export interface LeagueTableOptions {
   clubs?: readonly Club[];
@@ -619,6 +623,36 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
     }
   }
 
+  // Compute and archive seasonal awards & league champion trophies BEFORE resetting player seasonStats
+  const seasonAwards = computeSeasonAwards(world, world.seasonYear, standingsByLeague);
+  const existingAwardIds = new Set((world.awardsHistory ?? []).map((a) => a.id));
+  const mergedAwardsHistory = [
+    ...(world.awardsHistory ?? []),
+    ...seasonAwards.filter((a) => !existingAwardIds.has(a.id)),
+  ];
+
+  const existingTrophyIds = new Set((world.trophies ?? []).map((t) => t.id));
+  const leagueTrophies: TrophyRecord[] = [];
+  for (const lg of world.leagues) {
+    if (lg.tier !== 1) continue;
+    const winnerClubId = leagueWinners[lg.id];
+    if (!winnerClubId) continue;
+    const trophyId = `trophy-${lg.id}-${world.seasonYear}`;
+    if (existingTrophyIds.has(trophyId)) continue;
+    const winnerClub = clubsById.get(winnerClubId);
+    leagueTrophies.push({
+      id: trophyId,
+      clubId: winnerClubId,
+      managerName: `${winnerClub?.shortName ?? 'Club'} Manager`,
+      competitionId: lg.id,
+      competitionName: lg.name,
+      kind: 'LEAGUE',
+      seasonYear: world.seasonYear,
+      date: `${nextSeasonYear}-05-25`,
+    });
+  }
+  const mergedTrophies = [...(world.trophies ?? []), ...leagueTrophies];
+
   const players: Player[] = world.players.map((p) => {
     const prevCareer = p.careerStats ?? { appearances: 0, goals: 0, assists: 0, avgRating: 0 };
     const totalApps = prevCareer.appearances + p.seasonStats.appearances;
@@ -782,6 +816,13 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
     financeLedger: [...(world.financeLedger ?? [])],
     managerState: nextManagerState,
     boardExpectations: createInitialBoardExpectations(world.leagues, clubs, nextSeasonYear),
+    awardsHistory: mergedAwardsHistory,
+    trophies: mergedTrophies,
+    internationalStats: (world.internationalStats ?? []).map((s) => ({ ...s })),
+    internationalTournaments: (world.internationalTournaments ?? []).map((t) => ({ ...t })),
+    cupCompetitions: [],
+    cupTies: [],
+    europeanStandings: [],
   };
 
   // Award league finish prize money and refresh next-season transfer & wage budgets
@@ -789,6 +830,18 @@ export function rolloverSeason(world: WorldSnapshot, rng: SeededRng): SeasonRoll
 
   // Settle expired loans/mandatory buyouts, July 1 Bosman/pending arrivals, and expiring contracts
   settleSeasonRolloverTransfersAndLoans(nextWorld, nextSeasonYear, rng.fork(9100));
+
+  // Regenerate next season's domestic cups & 36-team European competitions
+  const nextDomestic = generateDomesticCups(nextWorld, nextSeasonYear, rng.fork(9600));
+  const nextEuropean = generateEuropeanCompetitions(
+    nextWorld,
+    nextSeasonYear,
+    rng.fork(9650),
+    standingsByLeague,
+  );
+  nextWorld.cupCompetitions = [...nextDomestic.competitions, ...nextEuropean.competitions];
+  nextWorld.cupTies = [...nextDomestic.ties, ...nextEuropean.ties];
+  nextWorld.europeanStandings = nextEuropean.standings;
 
   // Refresh U21 league fixtures for next season and lightly top up the staff market pool
   const nextU21Fixtures: U21Fixture[] = [];
