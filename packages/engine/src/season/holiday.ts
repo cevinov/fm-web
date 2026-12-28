@@ -1,6 +1,8 @@
 import type { SeededRng } from '../prng.js';
 import { resolveBackgroundMatch } from '../match/ai-resolver.js';
-import type { Fixture, WorldSnapshot } from '../types/domain.js';
+import { processDomesticCupDay } from '../competitions/cups.js';
+import { processEuropeanMatchday } from '../competitions/europe.js';
+import type { Fixture, InboxMessage, WorldSnapshot } from '../types/domain.js';
 import type {
   HolidayOptions,
   HolidayResult,
@@ -96,6 +98,74 @@ function autoResolveUserMatchesUpToDate(
     if (ug > og) won++;
     else if (ug < og) lost++;
     else drawn++;
+  }
+
+  // Also resolve any overdue scheduled user Domestic Cup or European ties immediately
+  const hasDueUserCupTies = (curWorld.cupTies ?? []).some(
+    (t) =>
+      t.status === 'SCHEDULED' &&
+      t.date <= curWorld.currentDate &&
+      (t.homeClubId === userClubId || t.awayClubId === userClubId),
+  );
+  if (hasDueUserCupTies) {
+    const clonedForCup: WorldSnapshot = {
+      ...curWorld,
+      clubs: curWorld.clubs.map((c) => ({ ...c })),
+      cupCompetitions: (curWorld.cupCompetitions ?? []).map((c) => ({ ...c })),
+      cupTies: (curWorld.cupTies ?? []).map((t) => ({ ...t })),
+      europeanStandings: (curWorld.europeanStandings ?? []).map((r) => ({ ...r })),
+      trophies: (curWorld.trophies ?? []).map((t) => ({ ...t })),
+      financeLedger: (curWorld.financeLedger ?? []).map((f) => ({ ...f })),
+      inbox: curWorld.inbox.map((m) => ({ ...m })),
+    };
+
+    const cupRes = processDomesticCupDay(
+      clonedForCup,
+      clonedForCup.currentDate,
+      rng.fork(950),
+      userClubId,
+    );
+    const euroRes = processEuropeanMatchday(
+      clonedForCup,
+      clonedForCup.currentDate,
+      rng.fork(960),
+      userClubId,
+    );
+
+    const existingInboxIds = new Set(clonedForCup.inbox.map((m) => m.id));
+    const incomingInbox: InboxMessage[] = [];
+    for (const msg of [...cupRes.inboxItems, ...euroRes.inboxItems]) {
+      if (!existingInboxIds.has(msg.id)) {
+        existingInboxIds.add(msg.id);
+        incomingInbox.push(msg);
+      }
+    }
+    if (incomingInbox.length > 0) {
+      clonedForCup.inbox = [...incomingInbox, ...clonedForCup.inbox];
+    }
+
+    for (const tie of [...cupRes.resolvedTies, ...euroRes.resolvedTies]) {
+      if (tie.homeClubId !== userClubId && tie.awayClubId !== userClubId) continue;
+      played++;
+      if (tie.extraTime && tie.winnerClubId) {
+        if (tie.winnerClubId === userClubId) won++;
+        else lost++;
+      } else if (tie.homeGoals !== undefined && tie.awayGoals !== undefined) {
+        const userIsHome = tie.homeClubId === userClubId;
+        const ug = userIsHome ? tie.homeGoals : tie.awayGoals;
+        const og = userIsHome ? tie.awayGoals : tie.homeGoals;
+        if (ug > og) won++;
+        else if (ug < og) lost++;
+        else drawn++;
+      } else if (tie.winnerClubId) {
+        if (tie.winnerClubId === userClubId) won++;
+        else lost++;
+      } else {
+        drawn++;
+      }
+    }
+
+    curWorld = clonedForCup;
   }
 
   return { world: curWorld, played, won, drawn, lost };

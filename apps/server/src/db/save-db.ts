@@ -752,7 +752,7 @@ CREATE INDEX IF NOT EXISTS idx_fixtures_home_club_id ON fixtures(home_club_id);
 CREATE INDEX IF NOT EXISTS idx_fixtures_away_club_id ON fixtures(away_club_id);
 
 CREATE TABLE IF NOT EXISTS match_reports (
-  fixture_id TEXT PRIMARY KEY REFERENCES fixtures(id) ON DELETE CASCADE,
+  fixture_id TEXT PRIMARY KEY,
   home_club_id TEXT NOT NULL,
   away_club_id TEXT NOT NULL,
   home_goals INTEGER NOT NULL,
@@ -1022,6 +1022,28 @@ export function ensureMilestone4Schema(sqlite: Database.Database): void {
  */
 export function ensureMilestone5Schema(sqlite: Database.Database): void {
   sqlite.exec(MILESTONE_5_TABLES_DDL);
+
+  // Drop legacy FK constraint on match_reports(fixture_id -> fixtures.id) so Cup/European ties can store reports
+  const matchReportFks = sqlite.pragma('foreign_key_list(match_reports)') as Array<unknown>;
+  if (matchReportFks.length > 0) {
+    const migrateReports = sqlite.transaction(() => {
+      sqlite.exec(`
+        CREATE TABLE match_reports_v5 (
+          fixture_id TEXT PRIMARY KEY,
+          home_club_id TEXT NOT NULL,
+          away_club_id TEXT NOT NULL,
+          home_goals INTEGER NOT NULL,
+          away_goals INTEGER NOT NULL,
+          report_json TEXT NOT NULL
+        );
+        INSERT INTO match_reports_v5 (fixture_id, home_club_id, away_club_id, home_goals, away_goals, report_json)
+        SELECT fixture_id, home_club_id, away_club_id, home_goals, away_goals, report_json FROM match_reports;
+        DROP TABLE match_reports;
+        ALTER TABLE match_reports_v5 RENAME TO match_reports;
+      `);
+    });
+    migrateReports();
+  }
 
   const metaRow = sqlite
     .prepare('SELECT schema_version FROM meta_state WHERE id = 1')

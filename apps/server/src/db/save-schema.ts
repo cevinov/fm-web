@@ -193,10 +193,13 @@ export const fixtures = sqliteTable(
   ],
 );
 
+/**
+ * Match reports table. `fixtureId` intentionally omits a FK constraint onto `fixtures`
+ * so both League fixtures (`fixtures.id`) and Domestic Cup / European ties (`cup_ties.id`)
+ * persist reports cleanly with `PRAGMA foreign_keys = ON`.
+ */
 export const matchReports = sqliteTable('match_reports', {
-  fixtureId: text('fixture_id')
-    .primaryKey()
-    .references(() => fixtures.id, { onDelete: 'cascade' }),
+  fixtureId: text('fixture_id').primaryKey(),
   homeClubId: text('home_club_id').notNull(),
   awayClubId: text('away_club_id').notNull(),
   homeGoals: integer('home_goals').notNull(),

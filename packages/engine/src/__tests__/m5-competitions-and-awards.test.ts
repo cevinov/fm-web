@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   advanceCupRound,
+  advanceOneDay,
+  applyLiveCupOrEuroMatchReport,
+  buildEphemeralSquad,
   computeEuropeanStandings,
   computeHallOfFame,
   computeSeasonAwards,
+  createDefaultTactic,
   createRng,
   generateDomesticCups,
   generateEuropeanCompetitions,
@@ -12,6 +16,7 @@ import {
   processDomesticCupDay,
   processEuropeanMatchday,
   processInternationalBreak,
+  resolveBackgroundMatch,
   resolveCupTie,
   rolloverSeason,
   type CupTie,
@@ -345,5 +350,180 @@ describe('Milestone 5: Domestic Cups, 36-Team Europe, Internationals, Awards & H
     expect(hof.trophies.length).toBeGreaterThanOrEqual(5);
     expect(hof.recentAwards.length).toBeGreaterThan(0);
     expect(hof.biggestTransferIn?.feeUsd).toBe(65_000_000);
+  });
+
+  it('pauses advanceOneDay on user Champions Cup & Domestic Cup matchdays, defers only the user tie, and applies live reports deterministically with ET/penalties & round advancement', () => {
+    const world = generateStarterWorld(5009, 2025);
+    const userClub = world.clubs.find((c) => c.slotKey === 'eng-t1-01')!;
+
+    // Find user's first Champions Cup League Phase tie
+    const userEuroTie = (world.cupTies ?? [])
+      .filter(
+        (t) =>
+          t.kind === 'CHAMPIONS_CUP' &&
+          t.status === 'SCHEDULED' &&
+          (t.homeClubId === userClub.id || t.awayClubId === userClub.id),
+      )
+      .sort((a, b) => a.date.localeCompare(b.date))[0]!;
+    expect(userEuroTie).toBeDefined();
+
+    // Advance one day onto the Champions Cup matchday (ensure no earlier user league fixtures interfere)
+    const preEuroDate = new Date(`${userEuroTie.date}T00:00:00Z`);
+    preEuroDate.setUTCDate(preEuroDate.getUTCDate() - 1);
+    const dayBeforeEuro = preEuroDate.toISOString().slice(0, 10);
+
+    const worldBeforeEuro = {
+      ...world,
+      currentDate: dayBeforeEuro,
+      fixtures: world.fixtures.map((f) =>
+        f.date <= userEuroTie.date
+          ? { ...f, status: 'PLAYED' as const, homeGoals: 1, awayGoals: 0 }
+          : f,
+      ),
+    };
+
+    const tickRes = advanceOneDay(worldBeforeEuro, userClub.id, createRng(7001));
+    expect(tickRes.stopReason).toBe('USER_MATCH');
+    expect(tickRes.world.currentDate).toBe(userEuroTie.date);
+
+    // User's tie stays SCHEDULED while AI Champions Cup ties on that date were resolved!
+    const userTieAfterTick = tickRes.world.cupTies!.find((t) => t.id === userEuroTie.id)!;
+    expect(userTieAfterTick.status).toBe('SCHEDULED');
+    const sameDayAiEuroTies = tickRes.world.cupTies!.filter(
+      (t) =>
+        t.competitionId === userEuroTie.competitionId &&
+        t.date === userEuroTie.date &&
+        t.id !== userEuroTie.id,
+    );
+    expect(sameDayAiEuroTies.length).toBeGreaterThan(0);
+    expect(sameDayAiEuroTies.every((t) => t.status === 'PLAYED')).toBe(true);
+
+    // Preview inbox message was created with relatedFixtureId = userEuroTie.id
+    const previewMsg = tickRes.newInboxItems.find((m) => m.id === `inbox-preview-${userEuroTie.id}`);
+    expect(previewMsg).toBeDefined();
+    expect(previewMsg!.category).toBe('MATCH');
+    expect(previewMsg!.relatedFixtureId).toBe(userEuroTie.id);
+
+    // Apply a live European match report (with an ephemeral opponent squad if outer-world)
+    const euroHome = tickRes.world.clubs.find((c) => c.id === userEuroTie.homeClubId)!;
+    const euroAway = tickRes.world.clubs.find((c) => c.id === userEuroTie.awayClubId)!;
+    const rawHomeSq = tickRes.world.players.filter((p) => p.clubId === euroHome.id);
+    const rawAwaySq = tickRes.world.players.filter((p) => p.clubId === euroAway.id);
+    const euroHomeSq = rawHomeSq.length >= 11 ? rawHomeSq : buildEphemeralSquad(euroHome, 2025);
+    const euroAwaySq = rawAwaySq.length >= 11 ? rawAwaySq : buildEphemeralSquad(euroAway, 2025);
+    const euroReport = resolveBackgroundMatch({
+      fixtureId: userEuroTie.id,
+      seed: 112233,
+      homeClub: euroHome,
+      awayClub: euroAway,
+      homeSquad: euroHomeSq,
+      awaySquad: euroAwaySq,
+      homeTactic: createDefaultTactic(euroHome.id, euroHomeSq),
+      awayTactic: createDefaultTactic(euroAway.id, euroAwaySq),
+    });
+
+    const appliedEuro = applyLiveCupOrEuroMatchReport(
+      tickRes.world,
+      userEuroTie.id,
+      euroReport,
+      userClub.id,
+      createRng(4242),
+    );
+    expect(appliedEuro.tie.status).toBe('PLAYED');
+    expect(appliedEuro.report.cupOutcome).toBeDefined();
+    expect(appliedEuro.report.cupOutcome!.kind).toBe('CHAMPIONS_CUP');
+    expect(appliedEuro.world.matchReports?.[userEuroTie.id]).toEqual(appliedEuro.report);
+    const userEuroStanding = appliedEuro.world.europeanStandings!.find(
+      (r) => r.competitionId === userEuroTie.competitionId && r.clubId === userClub.id,
+    )!;
+    expect(userEuroStanding.played).toBe(1);
+
+    // Now test a drawn Domestic Cup tie resolved via applyLiveCupOrEuroMatchReport -> ET/pens + round advance + determinism
+    const cupWorld = generateStarterWorld(5010, 2025);
+    const engCupComp = cupWorld.cupCompetitions!.find(
+      (c) => c.kind === 'DOMESTIC_CUP' && c.id.includes('eng'),
+    )!;
+    const r1Ties = cupWorld.cupTies!.filter(
+      (t) => t.competitionId === engCupComp.id && t.roundNumber === 1,
+    );
+    const targetCupTie = r1Ties[0];
+    const cupUserClubId = targetCupTie.homeClubId;
+    const cupHome = cupWorld.clubs.find((c) => c.id === targetCupTie.homeClubId)!;
+    const cupAway = cupWorld.clubs.find((c) => c.id === targetCupTie.awayClubId)!;
+
+    // Resolve all OTHER R1 ties first via processDomesticCupDay with deferUserTieId
+    const deferRes = processDomesticCupDay(
+      cupWorld,
+      targetCupTie.date,
+      createRng(8080),
+      cupUserClubId,
+      targetCupTie.id,
+    );
+    expect(
+      deferRes.newTies.filter((t) => t.competitionId === engCupComp.id),
+    ).toHaveLength(0); // Round 2 for user's cup not drawn yet while user tie is deferred
+    expect(cupWorld.cupTies!.find((t) => t.id === targetCupTie.id)!.status).toBe('SCHEDULED');
+
+    // Construct a 1-1 draw MatchReport (including a synthetic ephemeral ID to ensure clean skip)
+    const homeSq = cupWorld.players.filter((p) => p.clubId === cupHome.id);
+    const awaySq = cupWorld.players.filter((p) => p.clubId === cupAway.id);
+    const baseReport = resolveBackgroundMatch({
+      fixtureId: targetCupTie.id,
+      seed: 999,
+      homeClub: cupHome,
+      awayClub: cupAway,
+      homeSquad: homeSq,
+      awaySquad: awaySq,
+      homeTactic: createDefaultTactic(cupHome.id, homeSq),
+      awayTactic: createDefaultTactic(cupAway.id, awaySq),
+    });
+    const drawnReport = {
+      ...baseReport,
+      homeGoals: 1,
+      awayGoals: 1,
+      playerRatings: { ...baseReport.playerRatings, 'eph-outer-1': 7.1 },
+    };
+
+    const resA = applyLiveCupOrEuroMatchReport(
+      cupWorld,
+      targetCupTie.id,
+      drawnReport,
+      cupUserClubId,
+      createRng(31415),
+    );
+    const resB = applyLiveCupOrEuroMatchReport(
+      cupWorld,
+      targetCupTie.id,
+      drawnReport,
+      cupUserClubId,
+      createRng(31415),
+    );
+
+    expect(resA.tie).toEqual(resB.tie);
+    expect(resA.report.cupOutcome).toEqual(resB.report.cupOutcome);
+    expect(resA.tie.status).toBe('PLAYED');
+    expect(resA.tie.extraTime).toBe(true);
+    expect(resA.tie.winnerClubId).toBeTruthy();
+    expect(resA.report.cupOutcome?.extraTime).toBe(true);
+    expect(resA.report.cupOutcome?.winnerClubId).toBe(resA.tie.winnerClubId);
+    expect(resA.report.events.some((e) => e.id === `${targetCupTie.id}-et-summary`)).toBe(true);
+    expect(resA.world.matchReports?.[targetCupTie.id]).toEqual(resA.report);
+
+    // Completing the last R1 tie automatically drew Round 2!
+    const r2Ties = resA.world.cupTies!.filter(
+      (t) => t.competitionId === engCupComp.id && t.roundNumber === 2,
+    );
+    expect(r2Ties.length).toBeGreaterThan(0);
+
+    // Idempotent re-application does not duplicate inbox or mutate tie
+    const resIdem = applyLiveCupOrEuroMatchReport(
+      resA.world,
+      targetCupTie.id,
+      drawnReport,
+      cupUserClubId,
+      createRng(99999),
+    );
+    expect(resIdem.inboxItems).toHaveLength(0);
+    expect(resIdem.tie).toEqual(resA.tie);
   });
 });

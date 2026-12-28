@@ -423,6 +423,9 @@ describe('Milestone 5: SQLite Schema v5, Migration, M5 REST APIs & Pack Preview/
       expect(Array.isArray(analyticsBody.analytics.shots)).toBe(true);
       expect(analyticsBody.homeClub.name).toBe(homeClub.name);
       expect(analyticsBody.awayClub.name).toBe(awayClub.name);
+      expect(analyticsBody.competitionName).toBeTruthy();
+      expect(analyticsBody.roundName).toBe(`Matchday ${firstUserFixture.round}`);
+      expect(analyticsBody.date).toBe(firstUserFixture.date);
 
       const missingAnalytics = await app.inject({
         method: 'GET',
@@ -430,6 +433,64 @@ describe('Milestone 5: SQLite Schema v5, Migration, M5 REST APIs & Pack Preview/
         headers: { cookie },
       });
       expect(missingAnalytics.statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('surfaces an upcoming Cup/European tie in Dashboard nextFixture and pauses POST /continue on cup matchdays', async () => {
+    const { app, cookie, saveId, userClubId } = await setupAuthedSave(tmpDir, 545);
+
+    try {
+      const world = loadWorldSnapshot(tmpDir, saveId);
+      const userEuroTie = (world.cupTies ?? [])
+        .filter(
+          (t) =>
+            t.kind === 'CHAMPIONS_CUP' &&
+            t.status === 'SCHEDULED' &&
+            (t.homeClubId === userClubId || t.awayClubId === userClubId),
+        )
+        .sort((a, b) => a.date.localeCompare(b.date))[0]!;
+      expect(userEuroTie).toBeDefined();
+
+      // Mark all league fixtures up through the European tie date as PLAYED and jump 1 day before
+      const dayBefore = new Date(`${userEuroTie.date}T00:00:00Z`);
+      dayBefore.setUTCDate(dayBefore.getUTCDate() - 1);
+      world.currentDate = dayBefore.toISOString().slice(0, 10);
+      world.fixtures = world.fixtures.map((f) =>
+        f.date <= userEuroTie.date
+          ? { ...f, status: 'PLAYED', homeGoals: 2, awayGoals: 0 }
+          : f,
+      );
+      persistWorldChanges(tmpDir, saveId, world);
+
+      // 1. Dashboard nextFixture surfaces the European tie with competition metadata
+      const dashRes = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${saveId}/dashboard`,
+        headers: { cookie },
+      });
+      expect(dashRes.statusCode).toBe(200);
+      const dash = dashRes.json();
+      expect(dash.nextFixture).toBeTruthy();
+      expect(dash.nextFixture.id).toBe(userEuroTie.id);
+      expect(dash.nextFixture.competitionKind).toBe('CHAMPIONS_CUP');
+      expect(dash.nextFixture.competitionName).toBe('European Champions Cup');
+      expect(dash.nextFixture.roundName).toBe(userEuroTie.roundName);
+
+      // 2. POST /continue advances 1 day onto the European tie date and stops with USER_MATCH
+      const contRes = await app.inject({
+        method: 'POST',
+        url: `/api/saves/${saveId}/continue`,
+        headers: { cookie },
+        payload: { maxDays: 7 },
+      });
+      expect(contRes.statusCode).toBe(200);
+      const cont = contRes.json();
+      expect(cont.stopReason).toBe('USER_MATCH');
+      expect(cont.currentDate).toBe(userEuroTie.date);
+      expect(cont.nextFixture?.id).toBe(userEuroTie.id);
+      expect(cont.nextFixture?.competitionKind).toBe('CHAMPIONS_CUP');
     } finally {
       await app.close();
     }

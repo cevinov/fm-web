@@ -342,12 +342,39 @@ export function registerCupsEuropeRoutes(
     const clubMap = new Map<string, Club>(world.clubs.map((c) => [c.id, c]));
     const analytics = buildMatchAnalytics(report);
 
+    const fixture = world.fixtures.find((f) => f.id === fixtureId);
+    const cupTie = fixture ? undefined : (world.cupTies ?? []).find((t) => t.id === fixtureId);
+    let competitionName: string | undefined;
+    let roundName: string | undefined;
+    let date: string | undefined;
+
+    if (fixture) {
+      const league = world.leagues.find((l) => l.id === fixture.leagueId);
+      competitionName = league?.name ?? fixture.leagueId;
+      roundName = `Matchday ${fixture.round}`;
+      date = fixture.date;
+    } else if (cupTie) {
+      const comp = (world.cupCompetitions ?? []).find((c) => c.id === cupTie.competitionId);
+      competitionName =
+        report.cupOutcome?.competitionName ??
+        comp?.name ??
+        (cupTie.kind === 'DOMESTIC_CUP' ? 'Domestic Cup' : 'European Competition');
+      roundName = report.cupOutcome?.roundName ?? cupTie.roundName;
+      date = cupTie.date;
+    }
+
+    const cupOutcome = report.cupOutcome;
+
     return {
       fixtureId,
       report,
       analytics,
       homeClub: buildClubSummary(clubMap.get(report.homeClubId), report.homeClubId),
       awayClub: buildClubSummary(clubMap.get(report.awayClubId), report.awayClubId),
+      ...(competitionName ? { competitionName } : {}),
+      ...(roundName ? { roundName } : {}),
+      ...(date ? { date } : {}),
+      ...(cupOutcome ? { cupOutcome } : {}),
     };
   });
 }

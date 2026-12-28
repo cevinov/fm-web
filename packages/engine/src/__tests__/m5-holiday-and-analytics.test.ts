@@ -209,4 +209,61 @@ describe('Milestone 5: Holiday Mode & Post-Match Shot/Heat Analytics', () => {
       liveAnalytics.shots.filter((s) => s.outcome === 'GOAL').length,
     ).toBe(liveReport.homeGoals + liveReport.awayGoals);
   });
+
+  it('resolves user Cup & European ties smoothly during Holiday Mode (1_MONTH) without getting stuck and pauses on NEXT_MATCH for European ties', () => {
+    const world = generateStarterWorld(6009, 2025);
+    const userClub = world.clubs.find((c) => c.slotKey === 'eng-t1-01')!;
+
+    // Find user's first Champions Cup MD1 tie (mid-September 2025)
+    const userClTie = (world.cupTies ?? [])
+      .filter(
+        (t) =>
+          t.kind === 'CHAMPIONS_CUP' &&
+          t.status === 'SCHEDULED' &&
+          (t.homeClubId === userClub.id || t.awayClubId === userClub.id),
+      )
+      .sort((a, b) => a.date.localeCompare(b.date))[0]!;
+    expect(userClTie).toBeDefined();
+
+    // Jump to 2 days before the Champions Cup match, marking earlier league fixtures played
+    const startDt = new Date(`${userClTie.date}T00:00:00Z`);
+    startDt.setUTCDate(startDt.getUTCDate() - 2);
+    const startIso = startDt.toISOString().slice(0, 10);
+
+    const preparedWorld = {
+      ...world,
+      currentDate: startIso,
+      fixtures: world.fixtures.map((f) =>
+        f.date <= userClTie.date
+          ? { ...f, status: 'PLAYED' as const, homeGoals: 2, awayGoals: 1 }
+          : f,
+      ),
+    };
+
+    // 1. NEXT_MATCH pauses on the European tie date without playing it
+    const nextMatchRes = runHolidayMode(
+      preparedWorld,
+      { mode: 'NEXT_MATCH', userClubId: userClub.id },
+      createRng(611),
+    );
+    expect(nextMatchRes.stoppedReason).toBe('NEXT_MATCH');
+    expect(nextMatchRes.stopDate).toBe(userClTie.date);
+    expect(
+      nextMatchRes.world.cupTies!.find((t) => t.id === userClTie.id)!.status,
+    ).toBe('SCHEDULED');
+
+    // 2. 1_MONTH from that date advances all 30 days, auto-resolves the European tie(s) & league matches cleanly
+    const monthRes = runHolidayMode(
+      preparedWorld,
+      { mode: '1_MONTH', userClubId: userClub.id },
+      createRng(622),
+    );
+    expect(monthRes.stoppedReason).toBe('TARGET_REACHED');
+    expect(monthRes.daysAdvanced).toBe(30);
+    expect(monthRes.matchesPlayed).toBeGreaterThanOrEqual(2);
+    expect(monthRes.won + monthRes.drawn + monthRes.lost).toBe(monthRes.matchesPlayed);
+    expect(
+      monthRes.world.cupTies!.find((t) => t.id === userClTie.id)!.status,
+    ).toBe('PLAYED');
+  });
 });

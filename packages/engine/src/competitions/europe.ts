@@ -21,12 +21,12 @@ import {
   simulateCupOrEuroMatch,
 } from './cup-match-helper.js';
 
-const LEAGUE_PHASE_ROUNDS = 8;
+export const LEAGUE_PHASE_ROUNDS = 8;
 const ROUND_PLAYOFF = 9;
 const ROUND_R16 = 10;
 const ROUND_QF = 11;
 const ROUND_SF = 12;
-const ROUND_FINAL = 13;
+export const ROUND_FINAL = 13;
 
 interface EuroScheduleDates {
   leaguePhase: string[];
@@ -463,7 +463,7 @@ export function generateEuropeanCompetitions(
   return { competitions, ties, standings };
 }
 
-function getEuroPrizeMoney(
+export function getEuroPrizeMoney(
   kind: CompetitionKind,
   roundNumber: number,
 ): { winUsd: number; drawUsd: number; progressionUsd: number; runnerUpUsd: number } {
@@ -536,7 +536,7 @@ function createTwoLegTies(
   return created;
 }
 
-function maybeAdvanceEuropeanPhase(
+export function maybeAdvanceEuropeanPhase(
   world: WorldSnapshot,
   comp: CupCompetition,
   currentDate: string,
@@ -724,13 +724,15 @@ export function processEuropeanMatchday(
   currentDate: string,
   rng: SeededRng,
   userClubId?: string,
+  deferUserTieId?: string,
 ): { resolvedTies: CupTie[]; newTies: CupTie[]; inboxItems: InboxMessage[] } {
   const allTies = world.cupTies ?? [];
   const dueTies = allTies.filter(
     (t) =>
       (t.kind === 'CHAMPIONS_CUP' || t.kind === 'EUROPA_CUP') &&
       t.status === 'SCHEDULED' &&
-      t.date <= currentDate,
+      t.date <= currentDate &&
+      (!deferUserTieId || t.id !== deferUserTieId),
   );
 
   if (dueTies.length === 0) {

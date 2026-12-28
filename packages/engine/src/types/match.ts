@@ -161,6 +161,20 @@ export interface MatchPlayerSummary {
   rating: number;
 }
 
+export interface MatchCupOutcome {
+  competitionId: string;
+  competitionName: string;
+  kind: 'DOMESTIC_CUP' | 'CHAMPIONS_CUP' | 'EUROPA_CUP';
+  roundName: string;
+  leg: 1 | 2;
+  extraTime: boolean;
+  etHomeGoals?: number;
+  etAwayGoals?: number;
+  penHomeGoals?: number;
+  penAwayGoals?: number;
+  winnerClubId?: string;
+}
+
 export interface MatchReport {
   fixtureId: string;
   homeClubId: string;
@@ -174,6 +188,7 @@ export interface MatchReport {
   injuries: Array<{ playerId: string; days: number; type: string }>;
   fatigueDelta: Record<string, number>;
   playerStats?: Record<string, MatchPlayerSummary>;
+  cupOutcome?: MatchCupOutcome;
 }
 
 export type ShoutType =

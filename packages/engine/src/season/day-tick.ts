@@ -21,6 +21,7 @@ import type {
   WorldSnapshot,
 } from '../types/domain.js';
 import type { MatchReport } from '../types/match.js';
+import type { CupTie } from '../types/m5.js';
 import type { Tactic } from '../types/tactics.js';
 import {
   generateAnnualYouthIntake,
@@ -963,10 +964,34 @@ export function advanceOneDay(
   const intlRes = processInternationalBreak(nextWorld, nextDate, rng.fork(1313), userClubId);
   mergeInboxMessages(nextWorld, intlRes.inboxItems, newInboxItems);
 
-  const cupRes = processDomesticCupDay(nextWorld, nextDate, rng.fork(1414), userClubId);
+  const dueUserCupTies = (nextWorld.cupTies ?? [])
+    .filter(
+      (t) =>
+        t.status === 'SCHEDULED' &&
+        t.date <= nextDate &&
+        (t.homeClubId === userClubId || t.awayClubId === userClubId),
+    )
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  const userCupTieToday: CupTie | null = dueUserCupTies[0] ?? null;
+  const deferUserTieId =
+    nextWorld.managerState?.status !== 'SACKED' ? userCupTieToday?.id : undefined;
+
+  const cupRes = processDomesticCupDay(
+    nextWorld,
+    nextDate,
+    rng.fork(1414),
+    userClubId,
+    deferUserTieId,
+  );
   mergeInboxMessages(nextWorld, cupRes.inboxItems, newInboxItems);
 
-  const euroRes = processEuropeanMatchday(nextWorld, nextDate, rng.fork(1515), userClubId);
+  const euroRes = processEuropeanMatchday(
+    nextWorld,
+    nextDate,
+    rng.fork(1515),
+    userClubId,
+    deferUserTieId,
+  );
   mergeInboxMessages(nextWorld, euroRes.inboxItems, newInboxItems);
 
   // 8. Check Transfer Deadline Day for user's nation
@@ -1126,6 +1151,40 @@ export function advanceOneDay(
           sender: 'Assistant Manager',
           read: false,
           relatedFixtureId: uFix.id,
+          relatedClubId: userClubId,
+        },
+      ],
+      newInboxItems,
+    );
+    stopReason = 'USER_MATCH';
+  } else if (userCupTieToday !== null) {
+    const uTie = userCupTieToday;
+    const previewId = `inbox-preview-${uTie.id}`;
+    const home = clubMap.get(uTie.homeClubId);
+    const away = clubMap.get(uTie.awayClubId);
+    const comp = (nextWorld.cupCompetitions ?? []).find((c) => c.id === uTie.competitionId);
+    const compName =
+      comp?.name ?? (uTie.kind === 'DOMESTIC_CUP' ? 'Domestic Cup' : 'European Competition');
+    const userSquad = squadByClub.get(userClubId) ?? [];
+    const unavailable = userSquad.filter(
+      (p) => p.injuryDaysRemaining > 0 || p.suspendedMatches > 0,
+    ).length;
+    const oppName =
+      uTie.homeClubId === userClubId
+        ? (away?.name ?? uTie.awayClubId)
+        : (home?.name ?? uTie.homeClubId);
+    mergeInboxMessages(
+      nextWorld,
+      [
+        {
+          id: previewId,
+          date: nextDate,
+          category: 'MATCH',
+          subject: `Matchday (${compName} ${uTie.roundName}): ${home?.name ?? uTie.homeClubId} vs ${away?.name ?? uTie.awayClubId}`,
+          body: `Your ${compName} (${uTie.roundName}) tie against ${oppName} kicks off today (${uTie.homeClubId === userClubId ? 'Home' : 'Away'}). ${unavailable} squad member(s) are currently unavailable.`,
+          sender: 'Assistant Manager',
+          read: false,
+          relatedFixtureId: uTie.id,
           relatedClubId: userClubId,
         },
       ],

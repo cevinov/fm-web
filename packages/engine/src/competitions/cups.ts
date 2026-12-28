@@ -52,7 +52,7 @@ function getCupRoundName(
   return `Preliminary Round ${roundNumber}`;
 }
 
-function getCupRoundPrizeUsd(roundNumber: number, totalRounds: number): {
+export function getCupRoundPrizeUsd(roundNumber: number, totalRounds: number): {
   winnerPrizeUsd: number;
   runnerUpPrizeUsd: number;
 } {
@@ -466,13 +466,15 @@ export function processDomesticCupDay(
   currentDate: string,
   rng: SeededRng,
   userClubId?: string,
+  deferUserTieId?: string,
 ): { resolvedTies: CupTie[]; newTies: CupTie[]; inboxItems: InboxMessage[] } {
   const cupTies = world.cupTies ?? [];
   const dueTies = cupTies.filter(
     (t) =>
       t.kind === 'DOMESTIC_CUP' &&
       t.status === 'SCHEDULED' &&
-      t.date <= currentDate,
+      t.date <= currentDate &&
+      (!deferUserTieId || t.id !== deferUserTieId),
   );
   if (dueTies.length === 0) {
     return { resolvedTies: [], newTies: [], inboxItems: [] };

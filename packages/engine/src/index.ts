@@ -61,6 +61,7 @@ export type {
   MatchEvent,
   MatchTickFrame,
   MatchPlayerSummary,
+  MatchCupOutcome,
   MatchReport,
   ShoutType,
   TeamTalkTone,
@@ -457,6 +458,10 @@ export {
   advanceCupRound,
   processDomesticCupDay,
 } from './competitions/cups.js';
+
+export { buildEphemeralSquad } from './competitions/cup-match-helper.js';
+
+export { applyLiveCupOrEuroMatchReport } from './competitions/live-cup-match.js';
 
 export {
   generateEuropeanCompetitions,
