@@ -914,7 +914,13 @@ export function TransfersPage() {
                             {!p.isFreeAgent ? (
                               <button
                                 type="button"
-                                onClick={() => openTransferModal(p)}
+                                onClick={() =>
+                                  openTransferModal({
+                                    player: p,
+                                    playerId: p.id,
+                                    suggestedFeeUsd: p.valuation.marketValueUsd,
+                                  })
+                                }
                                 className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500 transition-colors"
                               >
                                 Make Offer
@@ -1089,7 +1095,14 @@ export function TransfersPage() {
                             {!entry.isFreeAgent ? (
                               <button
                                 type="button"
-                                onClick={() => openTransferModal(p)}
+                                onClick={() =>
+                                  openTransferModal({
+                                    player: p,
+                                    playerId: p.id,
+                                    suggestedFeeUsd:
+                                      entry.valuation?.marketValueUsd ?? p.marketValueUsd,
+                                  })
+                                }
                                 className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
                               >
                                 Make Offer

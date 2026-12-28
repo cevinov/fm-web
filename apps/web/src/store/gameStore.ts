@@ -66,6 +66,7 @@ export interface TransferModalTarget {
   offerId?: string | null;
   offer?: EnrichedTransferOffer | TransferOffer | null;
   initialOfferType?: TransferOfferType;
+  suggestedFeeUsd?: number;
 }
 
 export interface ContractModalTarget {
@@ -79,7 +80,16 @@ export interface ContractModalTarget {
 }
 
 function isPlayerObject(value: Player | TransferModalTarget): value is Player {
-  return 'primaryPosition' in value && 'technical' in value;
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'primaryPosition' in value &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    !('offerId' in value) &&
+    !('player' in value) &&
+    !('playerId' in value)
+  );
 }
 
 const ACTIVE_SAVE_KEY = 'fm-web:activeSaveId';

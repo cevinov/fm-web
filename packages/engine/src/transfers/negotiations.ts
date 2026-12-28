@@ -241,6 +241,11 @@ export function computeReservedTransferBudgetUsd(
   let reserved = 0;
   for (const offer of offers) {
     if (offer.fromClubId === clubId && ACTIVE_BUDGET_OFFER_STATUSES.has(offer.status)) {
+      // Do not lock up buyer budget on an unaccepted AI seller counter-ask
+      // (it may exceed the club's budget; ACCEPT/COUNTER re-validates budget).
+      if (offer.status === 'COUNTERED' && offer.lastActor === 'AI') {
+        continue;
+      }
       reserved += computeOfferBudgetCommitmentUsd(offer);
     }
   }

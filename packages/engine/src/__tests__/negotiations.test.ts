@@ -483,6 +483,34 @@ describe('Concurrent Budget Reservation (Review Focus #2)', () => {
     const reserved = computeReservedTransferBudgetUsd('club-a', [loanOffer], []);
     expect(reserved).toBe(1_200_000);
   });
+
+  it('does not lock up buyer transfer budget on an unaccepted AI seller counter-offer', () => {
+    const aiCounterOffer: TransferOffer = {
+      id: 'offer-ai-counter-1',
+      fromClubId: 'club-buyer',
+      toClubId: 'club-seller',
+      playerId: 'p-star',
+      offerType: 'PERMANENT',
+      upfrontFeeUsd: 107_000_000,
+      installments: null,
+      bonuses: {},
+      sellOnPct: 0,
+      loanWageSplitPct: null,
+      monthlyLoanFeeUsd: null,
+      optionalBuyFeeUsd: null,
+      mandatoryBuyFeeUsd: null,
+      loanEndDate: null,
+      status: 'COUNTERED',
+      round: 1,
+      patience: 75,
+      lastActor: 'AI',
+      negotiationLog: [],
+      expiresDate: '2027-07-08',
+      createdDate: '2027-07-01',
+    };
+
+    expect(computeReservedTransferBudgetUsd('club-buyer', [aiCounterOffer], [])).toBe(0);
+  });
 });
 
 describe('Loan Agreement & Optional-Buy Exercise', () => {

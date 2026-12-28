@@ -699,6 +699,15 @@ describe('TransferNegotiationModal live club room', () => {
       contractNegotiations: [],
       activeLoans: [],
       pendingTransfers: [],
+      finances: {
+        balanceUsd: 185_000_000,
+        transferBudgetUsd: 80_000_000,
+        reservedTransferBudgetUsd: 0,
+        availableTransferBudgetUsd: 80_000_000,
+        wageBudgetWeeklyUsd: 2_500_000,
+        committedWeeklyWagesUsd: 2_000_000,
+        availableWeeklyWagesUsd: 500_000,
+      },
     });
 
     useGameStore.setState({
@@ -1353,5 +1362,165 @@ describe('Fix Round 1 regression guards', () => {
       const squadTab = screen.getByRole('tab', { name: /squad status/i });
       expect(squadTab.textContent).toContain('2');
     });
+  });
+
+  it('5. enables Submit Offer when opening TransferNegotiationModal with a fog-of-war masked player (no technical/hidden fields) and submits cleanly', async () => {
+    const world = generateStarterWorld(44, 2025);
+    const userClub = { ...world.clubs[0], transferBudgetUsd: 50_000_000 };
+    const rivalClub = world.clubs[1];
+    const rawTarget = world.players.find((p) => p.clubId === rivalClub.id)!;
+
+    // Simulate server stripAndMaskPlayerForApi removing attribute groups & hidden
+    const {
+      technical: _t,
+      mental: _m,
+      physical: _p,
+      goalkeeping: _g,
+      hidden: _h,
+      ...maskedPlayer
+    } = {
+      ...rawTarget,
+      name: 'Masked Target Star',
+      shortName: 'M. Star',
+      marketValueUsd: 25_000_000,
+    };
+
+    const createOfferSpy = vi.spyOn(apiClient, 'createTransferOffer').mockResolvedValue({
+      offer: {
+        id: 'offer-masked-1',
+        fromClubId: userClub.id,
+        toClubId: rivalClub.id,
+        playerId: maskedPlayer.id,
+        offerType: 'PERMANENT',
+        upfrontFeeUsd: 22_000_000,
+        installments: null,
+        bonuses: {},
+        sellOnPct: 0,
+        loanWageSplitPct: null,
+        monthlyLoanFeeUsd: null,
+        optionalBuyFeeUsd: null,
+        mandatoryBuyFeeUsd: null,
+        loanEndDate: null,
+        status: 'CONTRACT_STAGE',
+        round: 1,
+        patience: 100,
+        lastActor: 'AI',
+        negotiationLog: [
+          { round: 1, actor: 'USER', action: 'INITIAL_OFFER', summary: 'Bid $22M.', date: '2025-07-01' },
+          { round: 1, actor: 'AI', action: 'ACCEPT', summary: 'Accepted.', date: '2025-07-01' },
+        ],
+        expiresDate: '2025-07-08',
+        createdDate: '2025-07-01',
+      },
+      immediateLoanAccepted: false,
+      completedLoan: null,
+      pendingTransfer: null,
+    });
+    vi.spyOn(apiClient, 'getDashboard').mockResolvedValue(buildDashboard(userClub));
+    vi.spyOn(apiClient, 'getInbox').mockResolvedValue({ messages: [], unreadCount: 0, unreadMandatoryCount: 0 });
+    vi.spyOn(apiClient, 'getTransfersHub').mockResolvedValue(
+      buildHub(userClub, rivalClub, rawTarget, rawTarget, rawTarget),
+    );
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard: buildDashboard(userClub),
+      transfersHub: buildHub(userClub, rivalClub, rawTarget, rawTarget, rawTarget),
+    });
+
+    // Open using the masked player directly (exact PlayerProfilePage flow!)
+    useGameStore.getState().openTransferModal(maskedPlayer as unknown as Player);
+
+    const stateAfterOpen = useGameStore.getState().transferModalTarget;
+    expect(stateAfterOpen?.playerId).toBe(maskedPlayer.id);
+    expect(stateAfterOpen?.player?.id).toBe(maskedPlayer.id);
+
+    render(<TransferNegotiationModal />);
+
+    expect(screen.getByText('Masked Target Star')).toBeInTheDocument();
+    const submitBtn = screen.getByRole('button', { name: /submit offer/i });
+    expect(submitBtn).not.toBeDisabled();
+
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(createOfferSpy).toHaveBeenCalledWith(
+        'save-1',
+        expect.objectContaining({
+          playerId: maskedPlayer.id,
+          offerType: 'PERMANENT',
+          upfrontFeeUsd: 25_000_000,
+        }),
+      );
+    });
+    expect(await screen.findByText(/transfer fee agreed/i)).toBeInTheDocument();
+  });
+
+  it('6. disables Accept Counter-Offer when an AI counter exceeds available transfer budget', () => {
+    const world = generateStarterWorld(55, 2025);
+    const userClub = { ...world.clubs[0], transferBudgetUsd: 50_000_000 };
+    const rivalClub = world.clubs[1];
+    const targetPlayer = world.players.find((p) => p.clubId === rivalClub.id)!;
+
+    const expensiveCounter: EnrichedTransferOffer = {
+      id: 'offer-counter-too-high',
+      fromClubId: userClub.id,
+      toClubId: rivalClub.id,
+      playerId: targetPlayer.id,
+      playerName: targetPlayer.name,
+      playerShortName: targetPlayer.shortName,
+      playerPosition: targetPlayer.primaryPosition,
+      playerAge: targetPlayer.age,
+      playerCa: targetPlayer.hidden.ca,
+      fromClubName: userClub.name,
+      toClubName: rivalClub.name,
+      offerType: 'PERMANENT',
+      upfrontFeeUsd: 107_000_000,
+      installments: null,
+      bonuses: {},
+      sellOnPct: 0,
+      loanWageSplitPct: null,
+      monthlyLoanFeeUsd: null,
+      optionalBuyFeeUsd: null,
+      mandatoryBuyFeeUsd: null,
+      loanEndDate: null,
+      status: 'COUNTERED',
+      round: 1,
+      patience: 75,
+      lastActor: 'AI',
+      negotiationLog: [],
+      expiresDate: '2025-07-08',
+      createdDate: '2025-07-01',
+    };
+
+    const hub = buildHub(userClub, rivalClub, targetPlayer, targetPlayer, targetPlayer, {
+      outgoingOffers: [expensiveCounter],
+      finances: {
+        balanceUsd: 100_000_000,
+        transferBudgetUsd: 50_000_000,
+        reservedTransferBudgetUsd: 0,
+        availableTransferBudgetUsd: 50_000_000,
+        wageBudgetWeeklyUsd: 2_000_000,
+        committedWeeklyWagesUsd: 1_000_000,
+        availableWeeklyWagesUsd: 1_000_000,
+      },
+    });
+
+    useGameStore.setState({
+      activeSaveId: 'save-1',
+      dashboard: buildDashboard(userClub),
+      transfersHub: hub,
+      transferModalTarget: {
+        offerId: expensiveCounter.id,
+        offer: expensiveCounter,
+        playerId: targetPlayer.id,
+      },
+    });
+
+    render(<TransferNegotiationModal />);
+
+    expect(screen.getByText(/exceeds your available transfer budget/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /accept counter-offer/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /submit revised offer/i })).not.toBeDisabled();
   });
 });

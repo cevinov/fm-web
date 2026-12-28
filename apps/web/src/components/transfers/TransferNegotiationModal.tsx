@@ -214,8 +214,14 @@ export function TransferNegotiationModal() {
     if (lastNewBidKeyRef.current === newBidKey) return;
     lastNewBidKeyRef.current = newBidKey;
 
+    const valObj = (resolvedPlayer as Player & { valuation?: { marketValueUsd?: number } }).valuation;
+    const initialFee =
+      transferModalTarget?.suggestedFeeUsd ??
+      valObj?.marketValueUsd ??
+      resolvedPlayer.marketValueUsd;
+
     setOfferType(transferModalTarget?.initialOfferType ?? 'PERMANENT');
-    setUpfrontFeeStr(String(Math.round(resolvedPlayer.marketValueUsd)));
+    setUpfrontFeeStr(String(Math.round(Math.max(0, initialFee))));
     setInstallmentMonths('NONE');
     setInstallmentAmountStr('0');
     setBonusAppsCountStr('20');
@@ -228,7 +234,12 @@ export function TransferNegotiationModal() {
     setOptionalBuyFeeStr('');
     setMandatoryBuyFeeStr('');
     setProposedPlayingTime('REGULAR_STARTER');
-  }, [activeOffer, resolvedPlayer, transferModalTarget?.initialOfferType]);
+  }, [
+    activeOffer,
+    resolvedPlayer,
+    transferModalTarget?.initialOfferType,
+    transferModalTarget?.suggestedFeeUsd,
+  ]);
 
   if (!transferModalTarget) return null;
 
@@ -247,8 +258,28 @@ export function TransferNegotiationModal() {
   const totalPackageUsd =
     upfrontFeeUsd + installmentAmountUsd + bonusAppsAmountUsd + bonusGoalsAmountUsd;
 
+  const displayMarketValueUsd = resolvedPlayer
+    ? (transferModalTarget?.suggestedFeeUsd ??
+      (resolvedPlayer as Player & { valuation?: { marketValueUsd?: number } }).valuation
+        ?.marketValueUsd ??
+      resolvedPlayer.marketValueUsd)
+    : null;
+
   const exceedsBudget =
     !isIncoming && offerType === 'PERMANENT' && upfrontFeeUsd > availableTransferBudgetUsd;
+
+  const counterCommitmentUsd =
+    activeOffer && activeOffer.status === 'COUNTERED' && !isIncoming
+      ? activeOffer.offerType === 'PERMANENT'
+        ? Math.max(0, activeOffer.upfrontFeeUsd) +
+          Math.max(0, activeOffer.installments?.amountUsd ?? 0)
+        : 0
+      : 0;
+  const counterExceedsBudget =
+    !isIncoming &&
+    activeOffer?.status === 'COUNTERED' &&
+    activeOffer.offerType === 'PERMANENT' &&
+    counterCommitmentUsd > availableTransferBudgetUsd;
 
   const isTerminal =
     activeOffer !== null &&
@@ -415,9 +446,9 @@ export function TransferNegotiationModal() {
                 {playerPosition}
               </span>
               {playerAge !== null ? <span className="text-slate-400">Age {playerAge}</span> : null}
-              {resolvedPlayer ? (
+              {displayMarketValueUsd !== null ? (
                 <span className="fm-tabular text-emerald-300 font-semibold">
-                  Value {formatUsd(resolvedPlayer.marketValueUsd)}
+                  Value {formatUsd(displayMarketValueUsd)}
                 </span>
               ) : null}
               {enrichedOffer ? (
@@ -499,11 +530,33 @@ export function TransferNegotiationModal() {
 
           {/* Budget Warning */}
           {exceedsBudget ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/45 bg-amber-950/35 px-3 py-2 text-xs text-amber-200">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                <span>
+                  Upfront fee ({formatUsd(upfrontFeeUsd)}) exceeds available transfer budget (
+                  {formatUsd(availableTransferBudgetUsd)}).
+                </span>
+              </div>
+              {availableTransferBudgetUsd > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setUpfrontFeeStr(String(Math.floor(availableTransferBudgetUsd)))}
+                  className="rounded border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30 transition-colors"
+                >
+                  Use Max Available
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {counterExceedsBudget ? (
             <div className="flex items-center gap-2 rounded-md border border-amber-500/45 bg-amber-950/35 px-3 py-2 text-xs text-amber-200">
               <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
               <span>
-                Upfront fee ({formatUsd(upfrontFeeUsd)}) exceeds available transfer budget (
-                {formatUsd(availableTransferBudgetUsd)}).
+                The selling club&apos;s counter-offer ({formatUsd(counterCommitmentUsd)}) exceeds
+                your available transfer budget ({formatUsd(availableTransferBudgetUsd)}). Lower
+                the upfront fee, add bonuses/sell-on, or withdraw.
               </span>
             </div>
           ) : null}
@@ -959,7 +1012,7 @@ export function TransferNegotiationModal() {
                   {activeOffer.status === 'COUNTERED' ? (
                     <button
                       type="button"
-                      disabled={transferActionLoading}
+                      disabled={transferActionLoading || counterExceedsBudget}
                       onClick={() => void handleRespond('ACCEPT')}
                       className="rounded-md bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
                     >
