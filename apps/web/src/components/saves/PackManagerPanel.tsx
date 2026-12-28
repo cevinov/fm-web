@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CloudDownload,
   Database,
+  Eye,
   FileUp,
   KeyRound,
   Link2,
@@ -14,6 +15,7 @@ import {
   ApiError,
   type KaggleSettingsStatus,
   type PackMeta,
+  type PackPreviewResponse,
   type PackUploadResponse,
 } from '../../api/client.js';
 import { useGameStore } from '../../store/gameStore.js';
@@ -104,6 +106,8 @@ export function PackManagerPanel({
   // Shared import feedback state
   const [importing, setImporting] = useState(false);
   const [importStatusText, setImportStatusText] = useState('Importing...');
+  const [previewing, setPreviewing] = useState(false);
+  const [previewResult, setPreviewResult] = useState<PackPreviewResponse | null>(null);
   const [uploadResult, setUploadResult] = useState<PackUploadResponse | null>(null);
   const [uploadError, setUploadError] = useState<{
     message: string;
@@ -134,6 +138,7 @@ export function PackManagerPanel({
   const handleFilePicked = (file: File | null) => {
     setSelectedFile(file);
     setUploadError(null);
+    setPreviewResult(null);
     if (file && !packName.trim()) {
       const stripped = file.name.replace(/\.(csv|json)$/i, '');
       setPackName(stripped);
@@ -163,6 +168,30 @@ export function PackManagerPanel({
     }
   };
 
+  const handlePreview = async () => {
+    if (!selectedFile) {
+      setUploadError({ message: 'Select a .csv or .json pack file before previewing.' });
+      return;
+    }
+
+    setPreviewing(true);
+    setUploadError(null);
+    try {
+      const parsedSeason = seasonYear.trim() ? Number.parseInt(seasonYear.trim(), 10) : undefined;
+      const res = await apiClient.previewPack(selectedFile, {
+        name: packName.trim() || undefined,
+        seasonYear:
+          parsedSeason !== undefined && Number.isFinite(parsedSeason) ? parsedSeason : undefined,
+      });
+      setPreviewResult(res);
+    } catch (err) {
+      setPreviewResult(null);
+      reportError(err, 'Pack preview failed.');
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   const handleUpload = async () => {
     if (!selectedFile) {
       setUploadError({ message: 'Select a .csv or .json pack file before importing.' });
@@ -183,6 +212,7 @@ export function PackManagerPanel({
       }
       const res = await uploadPack(formData);
       setUploadResult(res);
+      setPreviewResult(null);
       setSelectedFile(null);
       setPackName('');
       onSelectPackForNewCareer(res.packId);
@@ -389,7 +419,7 @@ export function PackManagerPanel({
             />
           </div>
 
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-2">
             <input
               type="text"
               value={packName}
@@ -409,14 +439,107 @@ export function PackManagerPanel({
             />
             <button
               type="button"
+              onClick={() => void handlePreview()}
+              disabled={!selectedFile || previewing || importing}
+              className="inline-flex items-center justify-center gap-1.5 rounded border border-sky-500/45 bg-sky-950/50 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-900/50 disabled:opacity-50"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>{previewing ? 'Previewing...' : 'Preview Pack'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void handleUpload()}
-              disabled={importing}
+              disabled={importing || previewing}
               className="inline-flex items-center justify-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
               <FileUp className="h-3.5 w-3.5" />
               <span>{importing ? importStatusText : 'Import Pack'}</span>
             </button>
           </div>
+
+          {previewResult ? (
+            <div
+              data-testid="pack-preview-card"
+              className={`mt-3 rounded-md border p-3 text-xs space-y-2.5 ${
+                previewResult.valid
+                  ? 'border-emerald-500/40 bg-emerald-950/20'
+                  : 'border-rose-500/45 bg-rose-950/25'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      previewResult.valid
+                        ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                        : 'border-rose-500/50 bg-rose-500/20 text-rose-200'
+                    }`}
+                  >
+                    {previewResult.valid ? 'Valid Pack' : 'Invalid Pack'}
+                  </span>
+                  <span className="text-slate-300 font-semibold">Pre-Import Validation</span>
+                </div>
+                <div className="fm-tabular flex flex-wrap items-center gap-3 text-[11px] text-slate-200">
+                  <span>
+                    <strong className="text-white">{previewResult.clubCount}</strong> clubs
+                  </span>
+                  <span>
+                    <strong className="text-white">{previewResult.playerCount}</strong> players
+                  </span>
+                  {previewResult.nations.length > 0 ? (
+                    <span className="text-slate-300">
+                      Nations: <strong className="text-white">{previewResult.nations.join(', ')}</strong>
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              {previewResult.sampleClubs.length > 0 ? (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Sample Clubs
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {previewResult.sampleClubs.map((club, idx) => (
+                      <span
+                        key={`${club.slotKey ?? club.name}-${idx}`}
+                        className="fm-tabular inline-flex items-center gap-1 rounded border border-white/10 bg-[#161b22] px-2 py-0.5 text-[11px] text-slate-200"
+                      >
+                        <span className="font-semibold text-white">{club.name}</span>
+                        <span className="text-slate-400">({club.playerCount})</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {previewResult.warnings.length > 0 ? (
+                <div className="rounded border border-amber-500/35 bg-amber-950/30 p-2 space-y-1">
+                  <div className="text-[11px] font-semibold text-amber-300">
+                    Warnings ({previewResult.warnings.length})
+                  </div>
+                  <ul className="max-h-24 overflow-y-auto list-disc pl-4 text-[11px] text-amber-200/90 space-y-0.5">
+                    {previewResult.warnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {previewResult.errors.length > 0 ? (
+                <div className="rounded border border-rose-500/40 bg-rose-950/35 p-2 space-y-1">
+                  <div className="text-[11px] font-semibold text-rose-300">
+                    Errors ({previewResult.errors.length})
+                  </div>
+                  <ul className="max-h-24 overflow-y-auto list-disc pl-4 text-[11px] text-rose-200 space-y-0.5">
+                    {previewResult.errors.map((errMsg, idx) => (
+                      <li key={idx}>{errMsg}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

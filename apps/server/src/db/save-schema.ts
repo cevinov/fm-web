@@ -2,7 +2,7 @@ import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm
 
 export const metaState = sqliteTable('meta_state', {
   id: integer('id').primaryKey(),
-  schemaVersion: integer('schema_version').notNull().default(4),
+  schemaVersion: integer('schema_version').notNull().default(5),
   seed: integer('seed').notNull(),
   seasonYear: integer('season_year').notNull(),
   currentDate: text('current_date').notNull(),
@@ -193,10 +193,13 @@ export const fixtures = sqliteTable(
   ],
 );
 
+/**
+ * Match reports table. `fixtureId` intentionally omits a FK constraint onto `fixtures`
+ * so both League fixtures (`fixtures.id`) and Domestic Cup / European ties (`cup_ties.id`)
+ * persist reports cleanly with `PRAGMA foreign_keys = ON`.
+ */
 export const matchReports = sqliteTable('match_reports', {
-  fixtureId: text('fixture_id')
-    .primaryKey()
-    .references(() => fixtures.id, { onDelete: 'cascade' }),
+  fixtureId: text('fixture_id').primaryKey(),
   homeClubId: text('home_club_id').notNull(),
   awayClubId: text('away_club_id').notNull(),
   homeGoals: integer('home_goals').notNull(),
@@ -717,6 +720,146 @@ export const managerHistory = sqliteTable(
   (table) => [index('idx_manager_history_club_id').on(table.clubId)],
 );
 
+// Milestone 5 tables
+export const cupCompetitions = sqliteTable(
+  'cup_competitions',
+  {
+    id: text('id').primaryKey(),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    nationId: text('nation_id'),
+    seasonYear: integer('season_year').notNull(),
+    currentRound: integer('current_round').notNull(),
+    totalRounds: integer('total_rounds').notNull(),
+    status: text('status').notNull(),
+    winnerClubId: text('winner_club_id'),
+    runnerUpClubId: text('runner_up_club_id'),
+  },
+  (table) => [
+    index('idx_cup_competitions_season_year').on(table.seasonYear),
+    index('idx_cup_competitions_kind').on(table.kind),
+  ],
+);
+
+export const cupTies = sqliteTable(
+  'cup_ties',
+  {
+    id: text('id').primaryKey(),
+    competitionId: text('competition_id').notNull(),
+    kind: text('kind').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    roundNumber: integer('round_number').notNull(),
+    roundName: text('round_name').notNull(),
+    leg: integer('leg').notNull().default(1),
+    date: text('date').notNull(),
+    homeClubId: text('home_club_id').notNull(),
+    awayClubId: text('away_club_id').notNull(),
+    status: text('status').notNull(),
+    homeGoals: integer('home_goals'),
+    awayGoals: integer('away_goals'),
+    extraTime: integer('extra_time', { mode: 'boolean' }),
+    etHomeGoals: integer('et_home_goals'),
+    etAwayGoals: integer('et_away_goals'),
+    penHomeGoals: integer('pen_home_goals'),
+    penAwayGoals: integer('pen_away_goals'),
+    winnerClubId: text('winner_club_id'),
+    prizeUsd: integer('prize_usd'),
+  },
+  (table) => [
+    index('idx_cup_ties_competition_id').on(table.competitionId),
+    index('idx_cup_ties_date').on(table.date),
+    index('idx_cup_ties_status').on(table.status),
+    index('idx_cup_ties_season_year').on(table.seasonYear),
+  ],
+);
+
+export const europeanStandings = sqliteTable(
+  'european_standings',
+  {
+    competitionId: text('competition_id').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    clubId: text('club_id').notNull(),
+    played: integer('played').notNull().default(0),
+    won: integer('won').notNull().default(0),
+    drawn: integer('drawn').notNull().default(0),
+    lost: integer('lost').notNull().default(0),
+    goalsFor: integer('goals_for').notNull().default(0),
+    goalsAgainst: integer('goals_against').notNull().default(0),
+    goalDifference: integer('goal_difference').notNull().default(0),
+    points: integer('points').notNull().default(0),
+    qualifiedZone: text('qualified_zone').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.competitionId, table.seasonYear, table.clubId] }),
+    index('idx_european_standings_comp_season').on(table.competitionId, table.seasonYear),
+  ],
+);
+
+export const awardsHistory = sqliteTable(
+  'awards_history',
+  {
+    id: text('id').primaryKey(),
+    seasonYear: integer('season_year').notNull(),
+    competitionId: text('competition_id').notNull(),
+    competitionName: text('competition_name').notNull(),
+    awardType: text('award_type').notNull(),
+    winnerId: text('winner_id').notNull(),
+    winnerName: text('winner_name').notNull(),
+    clubId: text('club_id').notNull(),
+    clubName: text('club_name').notNull(),
+    statLine: text('stat_line').notNull(),
+  },
+  (table) => [
+    index('idx_awards_history_season_year').on(table.seasonYear),
+    index('idx_awards_history_award_type').on(table.awardType),
+  ],
+);
+
+export const trophies = sqliteTable(
+  'trophies',
+  {
+    id: text('id').primaryKey(),
+    clubId: text('club_id').notNull(),
+    managerName: text('manager_name').notNull(),
+    competitionId: text('competition_id').notNull(),
+    competitionName: text('competition_name').notNull(),
+    kind: text('kind').notNull(),
+    seasonYear: integer('season_year').notNull(),
+    date: text('date').notNull(),
+  },
+  (table) => [
+    index('idx_trophies_club_id').on(table.clubId),
+    index('idx_trophies_season_year').on(table.seasonYear),
+  ],
+);
+
+export const internationalStats = sqliteTable(
+  'international_stats',
+  {
+    playerId: text('player_id').primaryKey(),
+    caps: integer('caps').notNull().default(0),
+    goals: integer('goals').notNull().default(0),
+    lastCalledUpDate: text('last_called_up_date'),
+  },
+  (table) => [index('idx_international_stats_caps').on(table.caps)],
+);
+
+export const internationalTournaments = sqliteTable(
+  'international_tournaments',
+  {
+    id: text('id').primaryKey(),
+    seasonYear: integer('season_year').notNull(),
+    name: text('name').notNull(),
+    winnerNation: text('winner_nation').notNull(),
+    runnerUpNation: text('runner_up_nation').notNull(),
+    goldenBootPlayerName: text('golden_boot_player_name').notNull(),
+    goldenBootGoals: integer('golden_boot_goals').notNull().default(0),
+    summary: text('summary').notNull(),
+    date: text('date').notNull(),
+  },
+  (table) => [index('idx_international_tournaments_season_year').on(table.seasonYear)],
+);
+
 export const saveSchema = {
   metaState,
   nations,
@@ -754,4 +897,11 @@ export const saveSchema = {
   boardRequests,
   jobVacancies,
   managerHistory,
+  cupCompetitions,
+  cupTies,
+  europeanStandings,
+  awardsHistory,
+  trophies,
+  internationalStats,
+  internationalTournaments,
 };

@@ -277,10 +277,147 @@ function writePackFileAtomic(dataDir: string, packId: string, pack: FmPackV1): s
 const jsonPackEnvelopeSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   seasonYear: z.coerce.number().int().min(1990).max(2100).optional(),
-  format: z.enum(['auto', 'eafc-csv', 'fm-pack-v1']).optional(),
+  format: z.enum(['auto', 'eafc-csv', 'fm-pack-v1', 'csv', 'json']).optional(),
   csvText: z.string().optional(),
+  content: z.string().optional(),
   pack: z.unknown().optional(),
 });
+
+const SAFE_ASSET_FILENAME_RE = /^[a-zA-Z0-9._-]+\.(png|webp|svg)$/i;
+
+function decodeHtmlEntitiesForSchemeCheck(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#([0-9]+);?/g, (_m, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    });
+}
+
+function isDangerousUri(rawValue: string): boolean {
+  const normalized = decodeHtmlEntitiesForSchemeCheck(rawValue)
+    .replace(/[\u0000-\u0020]+/g, '')
+    .toLowerCase();
+  return (
+    normalized.startsWith('javascript:') ||
+    normalized.startsWith('vbscript:') ||
+    normalized.startsWith('data:text/html') ||
+    normalized.startsWith('data:application/')
+  );
+}
+
+/**
+ * Strips active scripting vectors (`<script>`, `<foreignObject>`, `<iframe>`, `<object>`,
+ * `<embed>`, `on*=` event handlers, and `javascript:`/`vbscript:`/`data:text/html` URIs)
+ * from SVG asset files before serving.
+ */
+export function sanitizeSvg(rawSvg: string): string {
+  let clean = rawSvg;
+
+  // Strip dangerous elements (paired and self-closing)
+  const dangerousTags = ['script', 'foreignObject', 'iframe', 'object', 'embed', 'applet'];
+  for (const tag of dangerousTags) {
+    const pairedRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, 'gi');
+    const singleRe = new RegExp(`<${tag}\\b[^>]*\\/?>`, 'gi');
+    clean = clean.replace(pairedRe, '').replace(singleRe, '');
+  }
+
+  // Strip inline event handler attributes (onload=, onclick=, onerror=, etc.)
+  clean = clean.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+
+  // Strip dangerous href / xlink:href / src URIs
+  clean = clean.replace(
+    /\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (match, dQuote?: string, sQuote?: string, bare?: string) => {
+      const val = dQuote ?? sQuote ?? bare ?? '';
+      return isDangerousUri(val) ? '' : match;
+    },
+  );
+
+  // Strip dangerous javascript: / vbscript: references inside style attributes or <style>
+  clean = clean.replace(/javascript\s*:/gi, 'blocked:').replace(/vbscript\s*:/gi, 'blocked:');
+
+  return clean;
+}
+
+function summarizePackForPreview(pack: FmPackV1): {
+  clubCount: number;
+  playerCount: number;
+  nations: string[];
+  sampleClubs: Array<{
+    name: string;
+    shortName?: string;
+    leagueSlotKey?: string;
+    slotKey?: string;
+    playerCount: number;
+  }>;
+} {
+  const clubPlayerCounts = new Map<string, number>();
+  for (const p of pack.players) {
+    const key = p.clubSlotKey || p.clubName;
+    clubPlayerCounts.set(key, (clubPlayerCounts.get(key) ?? 0) + 1);
+  }
+  for (const sp of pack.sparsePlayers ?? []) {
+    clubPlayerCounts.set(sp.clubId, (clubPlayerCounts.get(sp.clubId) ?? 0) + 1);
+  }
+
+  const nationSet = new Set<string>();
+  const addNationFromKey = (key?: string): void => {
+    if (!key) return;
+    const prefix = key.split('-')[0]?.trim();
+    if (prefix && /^[a-zA-Z]{2,4}$/.test(prefix)) {
+      nationSet.add(prefix.toUpperCase());
+    }
+  };
+
+  for (const c of pack.clubs) {
+    addNationFromKey(c.leagueSlotKey);
+    addNationFromKey(c.slotKey);
+  }
+  for (const ov of pack.clubOverrides ?? []) {
+    addNationFromKey(ov.leagueSlotKey);
+    addNationFromKey(ov.slotKey);
+  }
+  if (nationSet.size === 0) {
+    for (const p of pack.players) {
+      if (p.nationality?.trim()) {
+        nationSet.add(p.nationality.trim());
+      }
+    }
+  }
+
+  const sampleClubs =
+    pack.clubs.length > 0
+      ? pack.clubs.slice(0, 10).map((c) => ({
+          name: c.name,
+          ...(c.shortName ? { shortName: c.shortName } : {}),
+          leagueSlotKey: c.leagueSlotKey,
+          ...(c.slotKey ? { slotKey: c.slotKey } : {}),
+          playerCount:
+            (c.slotKey ? clubPlayerCounts.get(c.slotKey) : undefined) ??
+            clubPlayerCounts.get(c.name) ??
+            0,
+        }))
+      : (pack.clubOverrides ?? []).slice(0, 10).map((ov) => ({
+          name: ov.name ?? ov.slotKey,
+          ...(ov.shortName ? { shortName: ov.shortName } : {}),
+          ...(ov.leagueSlotKey ? { leagueSlotKey: ov.leagueSlotKey } : {}),
+          slotKey: ov.slotKey,
+          playerCount:
+            clubPlayerCounts.get(ov.slotKey) ??
+            (ov.name ? clubPlayerCounts.get(ov.name) ?? 0 : 0),
+        }));
+
+  return {
+    clubCount: pack.clubs.length || (pack.clubOverrides?.length ?? 0),
+    playerCount: pack.players.length + (pack.sparsePlayers?.length ?? 0),
+    nations: Array.from(nationSet).sort(),
+    sampleClubs,
+  };
+}
 
 interface ParsedUploadPayload {
   kind: 'csv' | 'json';
@@ -324,7 +461,9 @@ async function extractUploadPayload(req: FastifyRequest): Promise<ParsedUploadPa
       const stripped = text.startsWith('\uFEFF') ? text.slice(1).trimStart() : text.trimStart();
       const looksCsv =
         requestedFormat === 'eafc-csv' ||
+        requestedFormat === 'csv' ||
         (requestedFormat !== 'fm-pack-v1' &&
+          requestedFormat !== 'json' &&
           (fileName.toLowerCase().endsWith('.csv') ||
             mimeType.includes('csv') ||
             (!fileName.toLowerCase().endsWith('.json') && !stripped.startsWith('{'))));
@@ -340,6 +479,22 @@ async function extractUploadPayload(req: FastifyRequest): Promise<ParsedUploadPa
     }
     if (typeof fields.pack === 'string' && fields.pack.trim()) {
       return { kind: 'json', rawText: fields.pack, name, seasonYear, fileNameBase };
+    }
+    if (typeof fields.content === 'string' && fields.content.trim()) {
+      const stripped = fields.content.startsWith('\uFEFF')
+        ? fields.content.slice(1).trimStart()
+        : fields.content.trimStart();
+      const isCsv =
+        requestedFormat === 'csv' ||
+        requestedFormat === 'eafc-csv' ||
+        (requestedFormat !== 'json' && requestedFormat !== 'fm-pack-v1' && !stripped.startsWith('{'));
+      return {
+        kind: isCsv ? 'csv' : 'json',
+        rawText: fields.content,
+        name,
+        seasonYear,
+        fileNameBase,
+      };
     }
     throw new Error('Multipart upload must include a CSV or JSON pack file.');
   }
@@ -377,6 +532,23 @@ async function extractUploadPayload(req: FastifyRequest): Promise<ParsedUploadPa
         return {
           kind: 'json',
           rawJson: parsed.data.pack,
+          name: parsed.data.name,
+          seasonYear: parsed.data.seasonYear,
+        };
+      }
+      if (typeof parsed.data.content === 'string') {
+        const trimmed = parsed.data.content.startsWith('\uFEFF')
+          ? parsed.data.content.slice(1).trimStart()
+          : parsed.data.content.trimStart();
+        const isCsv =
+          parsed.data.format === 'csv' ||
+          parsed.data.format === 'eafc-csv' ||
+          (parsed.data.format !== 'json' &&
+            parsed.data.format !== 'fm-pack-v1' &&
+            !trimmed.startsWith('{'));
+        return {
+          kind: isCsv ? 'csv' : 'json',
+          rawText: parsed.data.content,
           name: parsed.data.name,
           seasonYear: parsed.data.seasonYear,
         };
@@ -794,6 +966,184 @@ export function registerPackRoutes(
       warnings,
       ...buildPlayableClubsPreview(world),
     };
+  });
+
+  app.post('/api/packs/preview', async (req) => {
+    let payload: ParsedUploadPayload;
+    try {
+      payload = await extractUploadPayload(req);
+    } catch (err) {
+      return {
+        ok: false,
+        valid: false,
+        clubCount: 0,
+        playerCount: 0,
+        nations: [],
+        errors: [err instanceof Error ? err.message : 'Invalid pack preview payload'],
+        warnings: [],
+        sampleClubs: [],
+      };
+    }
+
+    if (payload.kind === 'csv') {
+      const packName = payload.name || payload.fileNameBase || 'Preview Pack';
+      const seasonYear = payload.seasonYear ?? 2025;
+      if (seasonYear < 1990 || seasonYear > 2100 || !Number.isInteger(seasonYear)) {
+        return {
+          ok: false,
+          valid: false,
+          clubCount: 0,
+          playerCount: 0,
+          nations: [],
+          errors: ['seasonYear must be an integer between 1990 and 2100.'],
+          warnings: [],
+          sampleClubs: [],
+        };
+      }
+
+      const imported = parseEaFcCsvToPack(payload.rawText ?? '', packName, seasonYear);
+      if (!imported.pack || imported.errors.length > 0) {
+        return {
+          ok: false,
+          valid: false,
+          clubCount: imported.stats?.clubsParsed ?? 0,
+          playerCount: imported.stats?.playersParsed ?? 0,
+          nations: [],
+          errors:
+            imported.errors.length > 0
+              ? imported.errors
+              : ['Failed to parse EA FC CSV pack.'],
+          warnings: imported.warnings,
+          sampleClubs: [],
+        };
+      }
+
+      const validation = validateFmPack(imported.pack);
+      const warnings = [...imported.warnings, ...validation.warnings];
+      if (!validation.valid || !validation.pack) {
+        return {
+          ok: false,
+          valid: false,
+          clubCount: imported.stats?.clubsParsed ?? 0,
+          playerCount: imported.stats?.playersParsed ?? 0,
+          nations: [],
+          errors: validation.errors,
+          warnings,
+          sampleClubs: [],
+        };
+      }
+
+      const summary = summarizePackForPreview(validation.pack);
+      return {
+        ok: true,
+        valid: true,
+        clubCount: imported.stats?.clubsParsed ?? summary.clubCount,
+        playerCount: imported.stats?.playersParsed ?? summary.playerCount,
+        nations: summary.nations,
+        errors: [],
+        warnings,
+        sampleClubs: summary.sampleClubs,
+      };
+    }
+
+    let parsedJson = payload.rawJson;
+    if (parsedJson === undefined && payload.rawText !== undefined) {
+      try {
+        const cleanText = payload.rawText.startsWith('\uFEFF')
+          ? payload.rawText.slice(1)
+          : payload.rawText;
+        parsedJson = JSON.parse(cleanText) as unknown;
+      } catch {
+        return {
+          ok: false,
+          valid: false,
+          clubCount: 0,
+          playerCount: 0,
+          nations: [],
+          errors: ['Invalid JSON pack file.'],
+          warnings: [],
+          sampleClubs: [],
+        };
+      }
+    }
+
+    if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+      const cloned = { ...(parsedJson as Record<string, unknown>) };
+      if (payload.name) cloned.name = payload.name;
+      if (payload.seasonYear !== undefined) cloned.seasonYear = payload.seasonYear;
+      parsedJson = cloned;
+    }
+
+    const validation = validateFmPack(parsedJson);
+    if (!validation.valid || !validation.pack) {
+      return {
+        ok: false,
+        valid: false,
+        clubCount: 0,
+        playerCount: 0,
+        nations: [],
+        errors:
+          validation.errors.length > 0
+            ? validation.errors
+            : ['Invalid fm-pack-v1 payload.'],
+        warnings: validation.warnings,
+        sampleClubs: [],
+      };
+    }
+
+    const summary = summarizePackForPreview(validation.pack);
+    return {
+      ok: true,
+      valid: true,
+      clubCount: summary.clubCount,
+      playerCount: summary.playerCount,
+      nations: summary.nations,
+      errors: [],
+      warnings: validation.warnings,
+      sampleClubs: summary.sampleClubs,
+    };
+  });
+
+  app.get('/api/packs/:packId/assets/:filename', async (req, reply) => {
+    const { packId, filename } = req.params as { packId: string; filename: string };
+    const safePackId = assertSafeId(packId);
+
+    if (
+      typeof filename !== 'string' ||
+      filename.includes('..') ||
+      filename.includes('/') ||
+      filename.includes('\\') ||
+      !SAFE_ASSET_FILENAME_RE.test(filename)
+    ) {
+      return reply.code(400).send({
+        error: 'Invalid asset filename: must match ^[a-zA-Z0-9._-]+\\.(png|webp|svg)$',
+      });
+    }
+
+    const assetsDir = resolveWithinDir(getPacksDir(config.dataDir), safePackId, 'assets');
+    const filePath = resolveWithinDir(assetsDir, filename);
+
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      return reply.code(404).send({ error: 'Pack asset not found' });
+    }
+
+    const ext = path.extname(filename).toLowerCase();
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Cache-Control', 'private, max-age=3600');
+
+    if (ext === '.png') {
+      reply.type('image/png');
+      return reply.send(fs.readFileSync(filePath));
+    }
+    if (ext === '.webp') {
+      reply.type('image/webp');
+      return reply.send(fs.readFileSync(filePath));
+    }
+    // Sanitized SVG
+    reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+    reply.type('image/svg+xml; charset=utf-8');
+    const rawSvg = fs.readFileSync(filePath, 'utf8');
+    return reply.send(sanitizeSvg(rawSvg));
   });
 
   app.post('/api/packs', async (req, reply) => {

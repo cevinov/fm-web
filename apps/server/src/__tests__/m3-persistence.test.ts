@@ -134,7 +134,7 @@ describe('Task 5: SQLite Schema v3, Auto-Migration & Round-Trip', () => {
 
     createSaveDb(dataDir, saveId, world, chelsea.id, 'Boss');
     const meta = getSaveMetaState(dataDir, saveId);
-    expect(meta.schemaVersion).toBe(4);
+    expect(meta.schemaVersion).toBe(5);
     expect(meta.revealAttributes).toBe(true);
 
     const loaded = loadWorldSnapshot(dataDir, saveId);
@@ -197,7 +197,7 @@ describe('Task 5: SQLite Schema v3, Auto-Migration & Round-Trip', () => {
     const vRow = opened.sqlite
       .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
       .get() as { schema_version: number };
-    expect(vRow.schema_version).toBe(4);
+    expect(vRow.schema_version).toBe(5);
     opened.close();
 
     const loaded1 = loadWorldSnapshot(dataDir, saveId);

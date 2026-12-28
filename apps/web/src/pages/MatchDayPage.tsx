@@ -81,9 +81,11 @@ class Match3DErrorBoundary extends Component<
 }
 import {
   buildMatchWsUrl,
+  formatCompetitionLabel,
   formatEventClock,
   formatMatchClock,
   formatPhaseLabel,
+  getCompetitionBadgeClass,
   mergeUniqueEvents,
   updateMomentumTimelinePoint,
   type ClientMatchCommand,
@@ -903,11 +905,22 @@ export function MatchDayPage({
           <div className="flex-1" style={{ backgroundColor: clubMeta.homeClub.primaryColor }} />
           <div className="flex-1" style={{ backgroundColor: clubMeta.awayClub.primaryColor }} />
         </div>
-        <div className="flex items-center justify-between border-b border-[#1c2537] bg-[#0c111b] px-4 py-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-          <span className="inline-flex items-center gap-1.5 text-amber-400">
-            <Tv className="h-3 w-3" />
-            <span>Matchday Broadcast Center</span>
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1c2537] bg-[#0c111b] px-4 py-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-amber-400">
+              <Tv className="h-3 w-3" />
+              <span>Matchday Broadcast Center</span>
+            </span>
+            {clubMeta.competitionName ? (
+              <span
+                data-testid="matchday-competition-badge"
+                data-competition-kind={clubMeta.competitionKind ?? 'LEAGUE'}
+                className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${getCompetitionBadgeClass(clubMeta.competitionKind)}`}
+              >
+                {formatCompetitionLabel(clubMeta.competitionName, clubMeta.roundName)}
+              </span>
+            ) : null}
+          </div>
           <span className="fm-tabular">
             {clubMeta.homeClub.stadiumName} · {clubMeta.date}
           </span>

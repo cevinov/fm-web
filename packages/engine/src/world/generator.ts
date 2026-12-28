@@ -39,6 +39,8 @@ import { generateU21FixturesForLeague } from '../academy/academy.js';
 import type { U21Fixture } from '../types/m3.js';
 import { OUTER_WORLD_CLUBS, TOP_FIVE_PYRAMIDS } from './pyramids.js';
 import { scheduleLeagueFixtures } from './scheduler.js';
+import { generateDomesticCups } from '../competitions/cups.js';
+import { generateEuropeanCompetitions } from '../competitions/europe.js';
 
 interface NamePool {
   first: readonly string[];
@@ -1260,7 +1262,7 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
   const boardExpectations = createInitialBoardExpectations(leagues, clubs, seasonStartYear);
   const managerState = createDefaultManagerState();
 
-  return {
+  const world: WorldSnapshot = {
     seed,
     seasonYear: seasonStartYear,
     currentDate: `${seasonStartYear}-07-01`,
@@ -1295,5 +1297,21 @@ export function generateStarterWorld(seed: number, seasonStartYear = 2025): Worl
     youthIntakes: [],
     staffCoachingAssignments,
     clubDelegation,
+    cupCompetitions: [],
+    cupTies: [],
+    europeanStandings: [],
+    awardsHistory: [],
+    trophies: [],
+    internationalStats: [],
+    internationalTournaments: [],
   };
+
+  // Initialize Milestone 5 Domestic Cups (5 nations) and 36-team European Competitions
+  const domestic = generateDomesticCups(world, seasonStartYear, rootRng.fork(950_001));
+  const european = generateEuropeanCompetitions(world, seasonStartYear, rootRng.fork(960_001));
+  world.cupCompetitions = [...domestic.competitions, ...european.competitions];
+  world.cupTies = [...domestic.ties, ...european.ties];
+  world.europeanStandings = european.standings;
+
+  return world;
 }

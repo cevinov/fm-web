@@ -13,17 +13,23 @@ import {
   generateU21FixturesForLeague,
   getDefaultCoachingAssignments,
   type ActiveLoan,
+  type AwardRecord,
   type BoardExpectation,
   type BoardRequest,
   type ClubDelegationSettings,
   type ClubTrainingPlan,
   type ContractNegotiation,
+  type CupCompetition,
+  type CupTie,
   type DevelopmentLogEntry,
   type DynamicsEvent,
+  type EuropeanStandingRow,
   type FinanceLedgerEntry,
   type Fixture,
   type InboxMessage,
   type InstallmentSchedule,
+  type InternationalCapRecord,
+  type InternationalTournamentSummary,
   type JobVacancy,
   type League,
   type ManagerHistoryEntry,
@@ -46,23 +52,30 @@ import {
   type TransferClause,
   type TransferHistoryEntry,
   type TransferOffer,
+  type TrophyRecord,
   type U21Fixture,
   type WorldSnapshot,
   type YouthIntakeCandidate,
 } from '@fm-web/engine';
 import {
   mapActiveLoanRow,
+  mapAwardHistoryRow,
   mapBoardExpectationRow,
   mapBoardRequestRow,
   mapClubDelegationRow,
   mapClubRow,
   mapContractNegotiationRow,
+  mapCupCompetitionRow,
+  mapCupTieRow,
   mapDevelopmentLogRow,
   mapDynamicsLogRow,
+  mapEuropeanStandingRow,
   mapFinanceLedgerRow,
   mapFixtureRow,
   mapInboxRow,
   mapInstallmentScheduleRow,
+  mapInternationalStatRow,
+  mapInternationalTournamentRow,
   mapJobVacancyRow,
   mapLeagueRow,
   mapManagerHistoryRow,
@@ -83,23 +96,30 @@ import {
   mapTransferClauseRow,
   mapTransferHistoryRow,
   mapTransferOfferRow,
+  mapTrophyRow,
   mapU21FixtureRow,
   mapYouthIntakeRow,
   serializeJobInterviewJson,
   serializePlayerAttributes,
   serializePlayerExtras,
   type ActiveLoanRowRecord,
+  type AwardHistoryRowRecord,
   type BoardExpectationRowRecord,
   type BoardRequestRowRecord,
   type ClubDelegationRowRecord,
   type ClubRowRecord,
   type ContractNegotiationRowRecord,
+  type CupCompetitionRowRecord,
+  type CupTieRowRecord,
   type DevelopmentLogRowRecord,
   type DynamicsLogRowRecord,
+  type EuropeanStandingRowRecord,
   type FinanceLedgerRowRecord,
   type FixtureRowRecord,
   type InboxRowRecord,
   type InstallmentScheduleRowRecord,
+  type InternationalStatRowRecord,
+  type InternationalTournamentRowRecord,
   type JobVacancyRowRecord,
   type LeagueRowRecord,
   type ManagerHistoryRowRecord,
@@ -120,6 +140,7 @@ import {
   type TransferClauseRowRecord,
   type TransferHistoryRowRecord,
   type TransferOfferRowRecord,
+  type TrophyRowRecord,
   type U21FixtureRowRecord,
   type YouthIntakeRowRecord,
 } from './save-mappers.js';
@@ -154,7 +175,117 @@ export interface SaveMetaState {
   updatedAt: number;
 }
 
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 5;
+
+const MILESTONE_5_TABLES_DDL = `
+CREATE TABLE IF NOT EXISTS cup_competitions (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  nation_id TEXT,
+  season_year INTEGER NOT NULL,
+  current_round INTEGER NOT NULL,
+  total_rounds INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  winner_club_id TEXT,
+  runner_up_club_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cup_competitions_season_year ON cup_competitions(season_year);
+CREATE INDEX IF NOT EXISTS idx_cup_competitions_kind ON cup_competitions(kind);
+
+CREATE TABLE IF NOT EXISTS cup_ties (
+  id TEXT PRIMARY KEY,
+  competition_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  season_year INTEGER NOT NULL,
+  round_number INTEGER NOT NULL,
+  round_name TEXT NOT NULL,
+  leg INTEGER NOT NULL DEFAULT 1,
+  date TEXT NOT NULL,
+  home_club_id TEXT NOT NULL,
+  away_club_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  home_goals INTEGER,
+  away_goals INTEGER,
+  extra_time INTEGER,
+  et_home_goals INTEGER,
+  et_away_goals INTEGER,
+  pen_home_goals INTEGER,
+  pen_away_goals INTEGER,
+  winner_club_id TEXT,
+  prize_usd INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_cup_ties_competition_id ON cup_ties(competition_id);
+CREATE INDEX IF NOT EXISTS idx_cup_ties_date ON cup_ties(date);
+CREATE INDEX IF NOT EXISTS idx_cup_ties_status ON cup_ties(status);
+CREATE INDEX IF NOT EXISTS idx_cup_ties_season_year ON cup_ties(season_year);
+
+CREATE TABLE IF NOT EXISTS european_standings (
+  competition_id TEXT NOT NULL,
+  season_year INTEGER NOT NULL,
+  club_id TEXT NOT NULL,
+  played INTEGER NOT NULL DEFAULT 0,
+  won INTEGER NOT NULL DEFAULT 0,
+  drawn INTEGER NOT NULL DEFAULT 0,
+  lost INTEGER NOT NULL DEFAULT 0,
+  goals_for INTEGER NOT NULL DEFAULT 0,
+  goals_against INTEGER NOT NULL DEFAULT 0,
+  goal_difference INTEGER NOT NULL DEFAULT 0,
+  points INTEGER NOT NULL DEFAULT 0,
+  qualified_zone TEXT NOT NULL,
+  PRIMARY KEY (competition_id, season_year, club_id)
+);
+CREATE INDEX IF NOT EXISTS idx_european_standings_comp_season ON european_standings(competition_id, season_year);
+
+CREATE TABLE IF NOT EXISTS awards_history (
+  id TEXT PRIMARY KEY,
+  season_year INTEGER NOT NULL,
+  competition_id TEXT NOT NULL,
+  competition_name TEXT NOT NULL,
+  award_type TEXT NOT NULL,
+  winner_id TEXT NOT NULL,
+  winner_name TEXT NOT NULL,
+  club_id TEXT NOT NULL,
+  club_name TEXT NOT NULL,
+  stat_line TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_awards_history_season_year ON awards_history(season_year);
+CREATE INDEX IF NOT EXISTS idx_awards_history_award_type ON awards_history(award_type);
+
+CREATE TABLE IF NOT EXISTS trophies (
+  id TEXT PRIMARY KEY,
+  club_id TEXT NOT NULL,
+  manager_name TEXT NOT NULL,
+  competition_id TEXT NOT NULL,
+  competition_name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  season_year INTEGER NOT NULL,
+  date TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trophies_club_id ON trophies(club_id);
+CREATE INDEX IF NOT EXISTS idx_trophies_season_year ON trophies(season_year);
+
+CREATE TABLE IF NOT EXISTS international_stats (
+  player_id TEXT PRIMARY KEY,
+  caps INTEGER NOT NULL DEFAULT 0,
+  goals INTEGER NOT NULL DEFAULT 0,
+  last_called_up_date TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_international_stats_caps ON international_stats(caps);
+
+CREATE TABLE IF NOT EXISTS international_tournaments (
+  id TEXT PRIMARY KEY,
+  season_year INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  winner_nation TEXT NOT NULL,
+  runner_up_nation TEXT NOT NULL,
+  golden_boot_player_name TEXT NOT NULL,
+  golden_boot_goals INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL,
+  date TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_international_tournaments_season_year ON international_tournaments(season_year);
+`;
 
 const MILESTONE_4_TABLES_DDL = `
 CREATE TABLE IF NOT EXISTS player_concerns (
@@ -621,7 +752,7 @@ CREATE INDEX IF NOT EXISTS idx_fixtures_home_club_id ON fixtures(home_club_id);
 CREATE INDEX IF NOT EXISTS idx_fixtures_away_club_id ON fixtures(away_club_id);
 
 CREATE TABLE IF NOT EXISTS match_reports (
-  fixture_id TEXT PRIMARY KEY REFERENCES fixtures(id) ON DELETE CASCADE,
+  fixture_id TEXT PRIMARY KEY,
   home_club_id TEXT NOT NULL,
   away_club_id TEXT NOT NULL,
   home_goals INTEGER NOT NULL,
@@ -722,6 +853,7 @@ CREATE INDEX IF NOT EXISTS idx_board_expectations_club_id ON board_expectations(
 ${MILESTONE_2_TABLES_DDL}
 ${MILESTONE_3_TABLES_DDL}
 ${MILESTONE_4_TABLES_DDL}
+${MILESTONE_5_TABLES_DDL}
 `;
 
 const activeHandles = new Map<string, Set<Database.Database>>();
@@ -877,6 +1009,45 @@ export function ensureMilestone4Schema(sqlite: Database.Database): void {
   const metaRow = sqlite
     .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
     .get() as { schema_version: number } | undefined;
+  if (metaRow && metaRow.schema_version < 4) {
+    sqlite
+      .prepare('UPDATE meta_state SET schema_version = 4 WHERE id = 1 AND schema_version < 4')
+      .run();
+  }
+}
+
+/**
+ * Idempotently migrates an existing Milestone 1/2/3/4 save database to Milestone 5 schema (v5).
+ * Safe to invoke on every `openSaveDb` call with zero data loss.
+ */
+export function ensureMilestone5Schema(sqlite: Database.Database): void {
+  sqlite.exec(MILESTONE_5_TABLES_DDL);
+
+  // Drop legacy FK constraint on match_reports(fixture_id -> fixtures.id) so Cup/European ties can store reports
+  const matchReportFks = sqlite.pragma('foreign_key_list(match_reports)') as Array<unknown>;
+  if (matchReportFks.length > 0) {
+    const migrateReports = sqlite.transaction(() => {
+      sqlite.exec(`
+        CREATE TABLE match_reports_v5 (
+          fixture_id TEXT PRIMARY KEY,
+          home_club_id TEXT NOT NULL,
+          away_club_id TEXT NOT NULL,
+          home_goals INTEGER NOT NULL,
+          away_goals INTEGER NOT NULL,
+          report_json TEXT NOT NULL
+        );
+        INSERT INTO match_reports_v5 (fixture_id, home_club_id, away_club_id, home_goals, away_goals, report_json)
+        SELECT fixture_id, home_club_id, away_club_id, home_goals, away_goals, report_json FROM match_reports;
+        DROP TABLE match_reports;
+        ALTER TABLE match_reports_v5 RENAME TO match_reports;
+      `);
+    });
+    migrateReports();
+  }
+
+  const metaRow = sqlite
+    .prepare('SELECT schema_version FROM meta_state WHERE id = 1')
+    .get() as { schema_version: number } | undefined;
   if (metaRow && metaRow.schema_version < CURRENT_SCHEMA_VERSION) {
     sqlite
       .prepare('UPDATE meta_state SET schema_version = ? WHERE id = 1 AND schema_version < ?')
@@ -897,6 +1068,7 @@ export function openSaveDb(dataDir: string, saveId: string): SaveDb {
   ensureMilestone2Schema(sqlite);
   ensureMilestone3Schema(sqlite);
   ensureMilestone4Schema(sqlite);
+  ensureMilestone5Schema(sqlite);
   const db = drizzle(sqlite, { schema: saveSchema });
 
   return {
@@ -994,6 +1166,13 @@ function insertBoardExpectationRows(
 function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot): void {
   // Delete in child-to-parent order to satisfy foreign keys
   sqlite.exec(`
+    DELETE FROM international_tournaments;
+    DELETE FROM international_stats;
+    DELETE FROM trophies;
+    DELETE FROM awards_history;
+    DELETE FROM european_standings;
+    DELETE FROM cup_ties;
+    DELETE FROM cup_competitions;
     DELETE FROM manager_history;
     DELETE FROM job_vacancies;
     DELETE FROM board_requests;
@@ -1701,6 +1880,152 @@ function writeWorldEntities(sqlite: Database.Database, snapshot: WorldSnapshot):
       h.lost,
     );
   }
+
+  const insertCupComp = sqlite.prepare(`
+    INSERT INTO cup_competitions (
+      id, kind, name, nation_id, season_year, current_round, total_rounds,
+      status, winner_club_id, runner_up_club_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const c of snapshot.cupCompetitions ?? []) {
+    insertCupComp.run(
+      c.id,
+      c.kind,
+      c.name,
+      c.nationId ?? null,
+      c.seasonYear,
+      c.currentRound,
+      c.totalRounds,
+      c.status,
+      c.winnerClubId ?? null,
+      c.runnerUpClubId ?? null,
+    );
+  }
+
+  const insertCupTie = sqlite.prepare(`
+    INSERT INTO cup_ties (
+      id, competition_id, kind, season_year, round_number, round_name, leg, date,
+      home_club_id, away_club_id, status, home_goals, away_goals, extra_time,
+      et_home_goals, et_away_goals, pen_home_goals, pen_away_goals,
+      winner_club_id, prize_usd
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const t of snapshot.cupTies ?? []) {
+    insertCupTie.run(
+      t.id,
+      t.competitionId,
+      t.kind,
+      t.seasonYear,
+      t.roundNumber,
+      t.roundName,
+      t.leg,
+      t.date,
+      t.homeClubId,
+      t.awayClubId,
+      t.status,
+      t.homeGoals ?? null,
+      t.awayGoals ?? null,
+      t.extraTime !== undefined ? (t.extraTime ? 1 : 0) : null,
+      t.etHomeGoals ?? null,
+      t.etAwayGoals ?? null,
+      t.penHomeGoals ?? null,
+      t.penAwayGoals ?? null,
+      t.winnerClubId ?? null,
+      t.prizeUsd ?? null,
+    );
+  }
+
+  const insertEuroStanding = sqlite.prepare(`
+    INSERT OR REPLACE INTO european_standings (
+      competition_id, season_year, club_id, played, won, drawn, lost,
+      goals_for, goals_against, goal_difference, points, qualified_zone
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const row of snapshot.europeanStandings ?? []) {
+    insertEuroStanding.run(
+      row.competitionId,
+      row.seasonYear,
+      row.clubId,
+      row.played,
+      row.won,
+      row.drawn,
+      row.lost,
+      row.goalsFor,
+      row.goalsAgainst,
+      row.goalDifference,
+      row.points,
+      row.qualifiedZone,
+    );
+  }
+
+  const insertAward = sqlite.prepare(`
+    INSERT INTO awards_history (
+      id, season_year, competition_id, competition_name, award_type,
+      winner_id, winner_name, club_id, club_name, stat_line
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const a of snapshot.awardsHistory ?? []) {
+    insertAward.run(
+      a.id,
+      a.seasonYear,
+      a.competitionId,
+      a.competitionName,
+      a.awardType,
+      a.winnerId,
+      a.winnerName,
+      a.clubId,
+      a.clubName,
+      a.statLine,
+    );
+  }
+
+  const insertTrophy = sqlite.prepare(`
+    INSERT INTO trophies (
+      id, club_id, manager_name, competition_id, competition_name,
+      kind, season_year, date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const tr of snapshot.trophies ?? []) {
+    insertTrophy.run(
+      tr.id,
+      tr.clubId,
+      tr.managerName,
+      tr.competitionId,
+      tr.competitionName,
+      tr.kind,
+      tr.seasonYear,
+      tr.date,
+    );
+  }
+
+  const insertIntlStat = sqlite.prepare(`
+    INSERT OR REPLACE INTO international_stats (
+      player_id, caps, goals, last_called_up_date
+    ) VALUES (?, ?, ?, ?)
+  `);
+  for (const st of snapshot.internationalStats ?? []) {
+    insertIntlStat.run(st.playerId, st.caps, st.goals, st.lastCalledUpDate ?? null);
+  }
+
+  const insertIntlTournament = sqlite.prepare(`
+    INSERT INTO international_tournaments (
+      id, season_year, name, winner_nation, runner_up_nation,
+      golden_boot_player_name, golden_boot_goals, summary, date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const tour of snapshot.internationalTournaments ?? []) {
+    insertIntlTournament.run(
+      tour.id,
+      tour.seasonYear,
+      tour.name,
+      tour.winnerNation,
+      tour.runnerUpNation,
+      tour.goldenBootPlayerName,
+      tour.goldenBootGoals,
+      tour.summary,
+      tour.date,
+    );
+  }
 }
 
 /**
@@ -1723,6 +2048,7 @@ export function createSaveDb(
     sqlite.exec(SAVE_DDL);
     ensureMilestone3Schema(sqlite);
     ensureMilestone4Schema(sqlite);
+    ensureMilestone5Schema(sqlite);
     const now = Date.now();
     const tx = sqlite.transaction(() => {
       sqlite
@@ -2201,6 +2527,77 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
           .all() as ManagerHistoryRowRecord[]
       ).map(mapManagerHistoryRow);
 
+      const cupCompetitions: CupCompetition[] = (
+        sqlite
+          .prepare(
+            `SELECT id, kind, name, nation_id, season_year, current_round, total_rounds,
+                    status, winner_club_id, runner_up_club_id
+             FROM cup_competitions ORDER BY rowid ASC`,
+          )
+          .all() as CupCompetitionRowRecord[]
+      ).map(mapCupCompetitionRow);
+
+      const cupTies: CupTie[] = (
+        sqlite
+          .prepare(
+            `SELECT id, competition_id, kind, season_year, round_number, round_name, leg, date,
+                    home_club_id, away_club_id, status, home_goals, away_goals, extra_time,
+                    et_home_goals, et_away_goals, pen_home_goals, pen_away_goals,
+                    winner_club_id, prize_usd
+             FROM cup_ties ORDER BY rowid ASC`,
+          )
+          .all() as CupTieRowRecord[]
+      ).map(mapCupTieRow);
+
+      const europeanStandings: EuropeanStandingRow[] = (
+        sqlite
+          .prepare(
+            `SELECT competition_id, season_year, club_id, played, won, drawn, lost,
+                    goals_for, goals_against, goal_difference, points, qualified_zone
+             FROM european_standings ORDER BY rowid ASC`,
+          )
+          .all() as EuropeanStandingRowRecord[]
+      ).map(mapEuropeanStandingRow);
+
+      const awardsHistory: AwardRecord[] = (
+        sqlite
+          .prepare(
+            `SELECT id, season_year, competition_id, competition_name, award_type,
+                    winner_id, winner_name, club_id, club_name, stat_line
+             FROM awards_history ORDER BY rowid ASC`,
+          )
+          .all() as AwardHistoryRowRecord[]
+      ).map(mapAwardHistoryRow);
+
+      const trophies: TrophyRecord[] = (
+        sqlite
+          .prepare(
+            `SELECT id, club_id, manager_name, competition_id, competition_name,
+                    kind, season_year, date
+             FROM trophies ORDER BY rowid ASC`,
+          )
+          .all() as TrophyRowRecord[]
+      ).map(mapTrophyRow);
+
+      const internationalStats: InternationalCapRecord[] = (
+        sqlite
+          .prepare(
+            `SELECT player_id, caps, goals, last_called_up_date
+             FROM international_stats ORDER BY rowid ASC`,
+          )
+          .all() as InternationalStatRowRecord[]
+      ).map(mapInternationalStatRow);
+
+      const internationalTournaments: InternationalTournamentSummary[] = (
+        sqlite
+          .prepare(
+            `SELECT id, season_year, name, winner_nation, runner_up_nation,
+                    golden_boot_player_name, golden_boot_goals, summary, date
+             FROM international_tournaments ORDER BY rowid ASC`,
+          )
+          .all() as InternationalTournamentRowRecord[]
+      ).map(mapInternationalTournamentRow);
+
       // One-time idempotent Milestone 2 -> Milestone 3 backfills
       if (clubs.length > 0 && !staff.some((s) => s.clubId === FREE_AGENT_STAFF_CLUB_ID)) {
         const existingStaffIds = new Set(staff.map((s) => s.id));
@@ -2337,6 +2734,13 @@ export function loadWorldSnapshot(dataDir: string, saveId: string): WorldSnapsho
         managerHistory,
         mediaHeat: metaRow.media_heat ?? 20,
         lastTeamMeetingDate: metaRow.last_team_meeting_date ?? null,
+        cupCompetitions,
+        cupTies,
+        europeanStandings,
+        awardsHistory,
+        trophies,
+        internationalStats,
+        internationalTournaments,
       };
     });
 

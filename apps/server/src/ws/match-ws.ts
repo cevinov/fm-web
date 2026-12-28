@@ -3,8 +3,11 @@ import { eq } from 'drizzle-orm';
 import type WebSocket from 'ws';
 import { z } from 'zod';
 import {
+  applyLiveCupOrEuroMatchReport,
   applyMatchReportToWorld,
+  buildEphemeralSquad,
   createDefaultTactic,
+  createRng,
   LiveMatchSession,
   resolveEligibleMatchTactic,
   type Club,
@@ -64,6 +67,9 @@ export interface MatchClubMeta {
   date: string;
   leagueId: string;
   isDerby: boolean;
+  competitionName?: string;
+  roundName?: string;
+  competitionKind?: 'LEAGUE' | 'DOMESTIC_CUP' | 'CHAMPIONS_CUP' | 'EUROPA_CUP';
   homeClub: MatchClubSummary;
   awayClub: MatchClubSummary;
   homePlayers: MatchPlayerMeta[];
@@ -164,6 +170,7 @@ interface MatchHubEntry {
   key: string;
   saveId: string;
   fixtureId: string;
+  isCupTie: boolean;
   userClubId: string;
   userSide: MatchSide;
   attendanceRatio: number;
@@ -181,6 +188,7 @@ interface MatchHubEntry {
   loopTimer: ReturnType<typeof setTimeout> | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
   committed: boolean;
+  committedReport: MatchReport | null;
   commitPromise: Promise<MatchReport | null> | null;
   disposed: boolean;
 }
@@ -373,7 +381,7 @@ export class MatchHub {
     if (existing && !existing.disposed) {
       this.clearIdleTimer(existing);
       if (existing.committed) {
-        const report = existing.session.getReport();
+        const report = existing.committedReport ?? existing.session.getReport();
         if (report) {
           return { kind: 'alreadyPlayed', report, clubMeta: existing.clubMeta };
         }
@@ -419,11 +427,19 @@ export class MatchHub {
       const world = loadWorldSnapshot(this.config.dataDir, saveId);
 
       const fixture = world.fixtures.find((f) => f.id === fixtureId);
-      if (!fixture) {
+      const cupTie = fixture ? undefined : (world.cupTies ?? []).find((t) => t.id === fixtureId);
+      if (!fixture && !cupTie) {
         return { kind: 'error', statusCode: 404, error: `Fixture not found: ${fixtureId}` };
       }
 
-      if (fixture.homeClubId !== meta.userClubId && fixture.awayClubId !== meta.userClubId) {
+      const isCupTie = Boolean(cupTie);
+      const homeClubId = fixture ? fixture.homeClubId : cupTie!.homeClubId;
+      const awayClubId = fixture ? fixture.awayClubId : cupTie!.awayClubId;
+      const matchDate = fixture ? fixture.date : cupTie!.date;
+      const matchLeagueId = fixture ? fixture.leagueId : cupTie!.competitionId;
+      const matchStatus = fixture ? fixture.status : cupTie!.status;
+
+      if (homeClubId !== meta.userClubId && awayClubId !== meta.userClubId) {
         return {
           kind: 'error',
           statusCode: 403,
@@ -431,37 +447,65 @@ export class MatchHub {
         };
       }
 
-      const homeClub = world.clubs.find((c) => c.id === fixture.homeClubId);
-      const awayClub = world.clubs.find((c) => c.id === fixture.awayClubId);
+      const homeClub = world.clubs.find((c) => c.id === homeClubId);
+      const awayClub = world.clubs.find((c) => c.id === awayClubId);
       if (!homeClub || !awayClub) {
         return { kind: 'error', statusCode: 404, error: 'Match clubs not found in save' };
       }
 
-      const homeSquad = world.players.filter((p) => p.clubId === homeClub.id);
-      const awaySquad = world.players.filter((p) => p.clubId === awayClub.id);
-      const userSide: MatchSide = fixture.homeClubId === meta.userClubId ? 'home' : 'away';
+      const rawHomeSquad = world.players.filter((p) => p.clubId === homeClub.id);
+      const rawAwaySquad = world.players.filter((p) => p.clubId === awayClub.id);
+      const homeIsEphemeral = isCupTie && rawHomeSquad.length < 11;
+      const awayIsEphemeral = isCupTie && rawAwaySquad.length < 11;
+      const homeSquad = homeIsEphemeral
+        ? buildEphemeralSquad(homeClub, world.seasonYear)
+        : rawHomeSquad;
+      const awaySquad = awayIsEphemeral
+        ? buildEphemeralSquad(awayClub, world.seasonYear)
+        : rawAwaySquad;
+
+      const userSide: MatchSide = homeClubId === meta.userClubId ? 'home' : 'away';
       const isDerby =
-        fixture.isDerby ??
+        (fixture?.isDerby ?? false) ||
         Boolean(
           homeClub.rivalClubIds?.includes(awayClub.id) ||
             awayClub.rivalClubIds?.includes(homeClub.id),
         );
 
+      let competitionName: string;
+      let roundName: string;
+      let competitionKind: MatchClubMeta['competitionKind'];
+      if (cupTie) {
+        const comp = (world.cupCompetitions ?? []).find((c) => c.id === cupTie.competitionId);
+        competitionName =
+          comp?.name ?? (cupTie.kind === 'DOMESTIC_CUP' ? 'Domestic Cup' : 'European Competition');
+        roundName = cupTie.roundName;
+        competitionKind = cupTie.kind;
+      } else {
+        const league = world.leagues.find((l) => l.id === fixture!.leagueId);
+        competitionName = league?.name ?? fixture!.leagueId;
+        roundName = `Matchday ${fixture!.round}`;
+        competitionKind = 'LEAGUE';
+      }
+
       const clubMeta: MatchClubMeta = {
-        fixtureId: fixture.id,
+        fixtureId,
         saveId,
         userClubId: meta.userClubId,
         userSide,
-        date: fixture.date,
-        leagueId: fixture.leagueId,
+        date: matchDate,
+        leagueId: matchLeagueId,
         isDerby,
+        competitionName,
+        roundName,
+        competitionKind,
         homeClub: toClubSummary(homeClub),
         awayClub: toClubSummary(awayClub),
         homePlayers: homeSquad.map(toPlayerMeta),
         awayPlayers: awaySquad.map(toPlayerMeta),
       };
 
-      if (fixture.status === 'PLAYED') {
+      if (matchStatus === 'PLAYED') {
         const report = world.matchReports?.[fixtureId];
         if (report) {
           return { kind: 'alreadyPlayed', report, clubMeta };
@@ -473,19 +517,26 @@ export class MatchHub {
         };
       }
 
-      const homeTactic = resolveSafeMatchTactic(homeClub, homeSquad, world.tactics);
-      const awayTactic = resolveSafeMatchTactic(awayClub, awaySquad, world.tactics);
+      const homeTactic = homeIsEphemeral
+        ? createDefaultTactic(homeClub.id, homeSquad)
+        : resolveSafeMatchTactic(homeClub, homeSquad, world.tactics);
+      const awayTactic = awayIsEphemeral
+        ? createDefaultTactic(awayClub.id, awaySquad)
+        : resolveSafeMatchTactic(awayClub, awaySquad, world.tactics);
       const attendanceRatio = clampNumber(
         0.68 + (homeClub.reputation - 4000) / 14000,
         0.52,
         0.99,
       );
       const isBigMatch =
-        isDerby || (homeClub.reputation >= 8200 && awayClub.reputation >= 8200);
+        isDerby ||
+        (cupTie !== undefined &&
+          (cupTie.kind !== 'DOMESTIC_CUP' || cupTie.roundNumber >= 4)) ||
+        (homeClub.reputation >= 8200 && awayClub.reputation >= 8200);
 
       const session = new LiveMatchSession({
-        fixtureId: fixture.id,
-        seed: hashSeedAndKey(world.seed, fixture.id),
+        fixtureId,
+        seed: hashSeedAndKey(world.seed, fixtureId),
         homeClub,
         awayClub,
         homeSquad,
@@ -500,7 +551,8 @@ export class MatchHub {
       const entry: MatchHubEntry = {
         key,
         saveId,
-        fixtureId: fixture.id,
+        fixtureId,
+        isCupTie,
         userClubId: meta.userClubId,
         userSide,
         attendanceRatio,
@@ -518,6 +570,7 @@ export class MatchHub {
         loopTimer: null,
         idleTimer: null,
         committed: false,
+        committedReport: null,
         commitPromise: null,
         disposed: false,
       };
@@ -550,7 +603,7 @@ export class MatchHub {
     });
 
     if (entry.committed) {
-      const report = entry.session.getReport();
+      const report = entry.committedReport ?? entry.session.getReport();
       if (report) {
         sendJson(socket, { type: 'fullTime', report, clubMeta: entry.clubMeta });
       }
@@ -664,7 +717,7 @@ export class MatchHub {
     const cmd = parsed.data;
 
     if (entry.committed) {
-      const report = entry.session.getReport();
+      const report = entry.committedReport ?? entry.session.getReport();
       if (report) {
         sendJson(socket, { type: 'fullTime', report, clubMeta: entry.clubMeta });
       }
@@ -1088,7 +1141,7 @@ export class MatchHub {
       return entry.commitPromise;
     }
 
-    const reportFallback = entry.session.getReport();
+    const reportFallback = entry.committedReport ?? entry.session.getReport();
     if (entry.committed && reportFallback) {
       return Promise.resolve(reportFallback);
     }
@@ -1107,18 +1160,59 @@ export class MatchHub {
               return null;
             }
             if (entry.committed) {
-              return entry.session.getReport() ?? entry.session.runToFullTime();
+              return entry.committedReport ?? entry.session.getReport() ?? entry.session.runToFullTime();
             }
             if (!saveDbExists(this.config.dataDir, entry.saveId)) {
               throw new Error(`Save database missing during full-time commit: ${entry.saveId}`);
             }
 
             const world = loadWorldSnapshot(this.config.dataDir, entry.saveId);
-            const existingFixture = world.fixtures.find((f) => f.id === entry.fixtureId);
             const existingReport = world.matchReports?.[entry.fixtureId];
+
+            if (entry.isCupTie) {
+              const existingTie = (world.cupTies ?? []).find((t) => t.id === entry.fixtureId);
+              if (existingTie?.status === 'PLAYED' && existingReport) {
+                entry.committed = true;
+                entry.committedReport = existingReport;
+                return existingReport;
+              }
+
+              const report = entry.session.runToFullTime();
+              const applied = applyLiveCupOrEuroMatchReport(
+                world,
+                entry.fixtureId,
+                report,
+                entry.userClubId,
+                createRng(hashSeedAndKey(world.seed, `cup-commit:${entry.fixtureId}`)),
+              );
+
+              persistWorldChanges(this.config.dataDir, entry.saveId, applied.world);
+
+              const now = Date.now();
+              this.metaDb.db
+                .update(metaSchema.saves)
+                .set({
+                  seasonYear: applied.world.seasonYear,
+                  currentDate: applied.world.currentDate,
+                  updatedAt: now,
+                  lastPlayedAt: now,
+                })
+                .where(eq(metaSchema.saves.id, entry.saveId))
+                .run();
+
+              const label = `Post-Match: ${entry.clubMeta.homeClub.shortName} ${applied.report.homeGoals}-${applied.report.awayGoals} ${entry.clubMeta.awayClub.shortName}`;
+              await createCheckpoint(this.config.dataDir, entry.saveId, label, 'autosave');
+
+              entry.committed = true;
+              entry.committedReport = applied.report;
+              return applied.report;
+            }
+
+            const existingFixture = world.fixtures.find((f) => f.id === entry.fixtureId);
 
             if (existingFixture?.status === 'PLAYED' && existingReport) {
               entry.committed = true;
+              entry.committedReport = existingReport;
               return existingReport;
             }
 
@@ -1160,6 +1254,7 @@ export class MatchHub {
             await createCheckpoint(this.config.dataDir, entry.saveId, label, 'autosave');
 
             entry.committed = true;
+            entry.committedReport = report;
             return report;
           },
         );

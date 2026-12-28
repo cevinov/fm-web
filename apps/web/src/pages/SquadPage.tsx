@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   flexRender,
   getCoreRowModel,
@@ -37,7 +37,10 @@ import {
   getSharpnessBadgeClass,
   type PositionGroup,
 } from '../utils/playerStyles.js';
-import { PlayerProfilePage } from './PlayerProfilePage.js';
+
+const PlayerProfilePage = lazy(() =>
+  import('./PlayerProfilePage.js').then((m) => ({ default: m.PlayerProfilePage })),
+);
 
 export type SquadViewPreset = 'general' | 'fitness' | 'attributes' | 'stats';
 
@@ -637,11 +640,19 @@ export function SquadPage({
 
   if (localSelectedPlayer) {
     return (
-      <PlayerProfilePage
-        player={localSelectedPlayer}
-        club={club}
-        onBack={() => setLocalSelectedPlayer(null)}
-      />
+      <Suspense
+        fallback={
+          <div className="fm-panel rounded-lg p-8 text-center text-xs text-slate-400">
+            Loading player dossier...
+          </div>
+        }
+      >
+        <PlayerProfilePage
+          player={localSelectedPlayer}
+          club={club}
+          onBack={() => setLocalSelectedPlayer(null)}
+        />
+      </Suspense>
     );
   }
 

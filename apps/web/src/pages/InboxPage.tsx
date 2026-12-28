@@ -15,6 +15,10 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
+import {
+  formatCompetitionLabel,
+  getCompetitionBadgeClass,
+} from '../components/match/matchTypes.js';
 import { useGameStore } from '../store/gameStore.js';
 import {
   formatFixtureCountdown,
@@ -243,6 +247,17 @@ export function InboxPage() {
             </div>
             {nextFixture ? (
               <>
+                {nextFixture.competitionName ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      data-testid="next-fixture-competition-badge"
+                      data-competition-kind={nextFixture.competitionKind ?? 'LEAGUE'}
+                      className={`inline-block max-w-full truncate rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${getCompetitionBadgeClass(nextFixture.competitionKind)}`}
+                    >
+                      {formatCompetitionLabel(nextFixture.competitionName, nextFixture.roundName)}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="text-sm font-bold text-white truncate">
                   {nextFixture.homeClubId === club.id
                     ? `vs ${nextFixture.awayClubName} (H)`
@@ -255,7 +270,7 @@ export function InboxPage() {
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  Round {nextFixture.round}
+                  {nextFixture.roundName ?? `Round ${nextFixture.round}`}
                   {nextFixture.isDerby ? (
                     <span className="ml-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                       DERBY

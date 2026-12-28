@@ -9,6 +9,8 @@ import {
   getTransferWindowStatus,
   type BoardExpectationStatus,
   type Club,
+  type CupCompetition,
+  type CupTie,
   type FfpSummary,
   type Fixture,
   type InboxMessage,
@@ -29,6 +31,8 @@ import {
   mapActiveLoanRow,
   mapBoardExpectationRow,
   mapClubRow,
+  mapCupCompetitionRow,
+  mapCupTieRow,
   mapFinanceLedgerRow,
   mapFixtureRow,
   mapInboxRow,
@@ -40,6 +44,8 @@ import {
   type ActiveLoanRowRecord,
   type BoardExpectationRowRecord,
   type ClubRowRecord,
+  type CupCompetitionRowRecord,
+  type CupTieRowRecord,
   type FinanceLedgerRowRecord,
   type FixtureRowRecord,
   type InboxRowRecord,
@@ -90,6 +96,88 @@ export interface EnrichedFixture extends Fixture {
   awayClubName: string;
   homeShortName: string;
   awayShortName: string;
+  competitionName?: string;
+  roundName?: string;
+  competitionKind?: 'LEAGUE' | 'DOMESTIC_CUP' | 'CHAMPIONS_CUP' | 'EUROPA_CUP';
+}
+
+function enrichCupTieAsFixture(
+  tie: CupTie,
+  clubMap: Map<string, Club>,
+  comp: CupCompetition | undefined,
+): EnrichedFixture {
+  const home = clubMap.get(tie.homeClubId);
+  const away = clubMap.get(tie.awayClubId);
+  return {
+    id: tie.id,
+    leagueId: tie.competitionId,
+    seasonYear: tie.seasonYear,
+    round: tie.roundNumber,
+    date: tie.date,
+    homeClubId: tie.homeClubId,
+    awayClubId: tie.awayClubId,
+    status: tie.status,
+    homeGoals: tie.homeGoals ?? null,
+    awayGoals: tie.awayGoals ?? null,
+    isDerby: false,
+    homeClubName: home?.name ?? tie.homeClubId,
+    awayClubName: away?.name ?? tie.awayClubId,
+    homeShortName: home?.shortName ?? tie.homeClubId.slice(0, 3).toUpperCase(),
+    awayShortName: away?.shortName ?? tie.awayClubId.slice(0, 3).toUpperCase(),
+    competitionName:
+      comp?.name ?? (tie.kind === 'DOMESTIC_CUP' ? 'Domestic Cup' : 'European Competition'),
+    roundName: tie.roundName,
+    competitionKind: tie.kind,
+  };
+}
+
+/**
+ * Finds the chronologically earliest scheduled match for `userClubId` across BOTH
+ * League fixtures (`world.fixtures`) and Domestic Cup / European ties (`world.cupTies`).
+ * On an exact date clash, League fixture takes priority (matching `advanceOneDay`).
+ */
+export function findNextUserMatch(
+  world: WorldSnapshot,
+  userClubId: string,
+): EnrichedFixture | null {
+  const scheduledLeague = world.fixtures
+    .filter(
+      (f: Fixture) =>
+        f.status === 'SCHEDULED' && (f.homeClubId === userClubId || f.awayClubId === userClubId),
+    )
+    .sort((a, b) => a.date.localeCompare(b.date) || a.round - b.round || a.id.localeCompare(b.id));
+
+  const scheduledCup = (world.cupTies ?? [])
+    .filter(
+      (t: CupTie) =>
+        t.status === 'SCHEDULED' && (t.homeClubId === userClubId || t.awayClubId === userClubId),
+    )
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        a.roundNumber - b.roundNumber ||
+        a.id.localeCompare(b.id),
+    );
+
+  const nextLeague = scheduledLeague[0] ?? null;
+  const nextCup = scheduledCup[0] ?? null;
+  if (!nextLeague && !nextCup) return null;
+
+  const clubMap = new Map<string, Club>(world.clubs.map((c) => [c.id, c]));
+
+  if (nextCup && (!nextLeague || nextCup.date < nextLeague.date)) {
+    const comp = (world.cupCompetitions ?? []).find((c) => c.id === nextCup.competitionId);
+    return enrichCupTieAsFixture(nextCup, clubMap, comp);
+  }
+
+  const f = nextLeague!;
+  const league = world.leagues.find((l) => l.id === f.leagueId);
+  return {
+    ...enrichFixture(f, clubMap),
+    competitionName: league?.name ?? f.leagueId,
+    roundName: `Matchday ${f.round}`,
+    competitionKind: 'LEAGUE',
+  };
 }
 
 export interface ManagerPerformanceSummary extends ManagerPerformanceState {
@@ -269,31 +357,70 @@ export function getDashboardData(
       )
       .get(club.id, club.id) as FixtureRowRecord | undefined;
 
-    let nextFixture: EnrichedFixture | null = null;
-    if (nextFixtureRow) {
-      const rawNext = mapFixtureRow(nextFixtureRow);
-      // Ensure opponent name lookup works even if fixture is outside leagueClubs
-      if (!leagueClubMap.has(rawNext.homeClubId) || !leagueClubMap.has(rawNext.awayClubId)) {
-        const oppIds = [rawNext.homeClubId, rawNext.awayClubId];
-        for (const oppId of oppIds) {
-          if (!leagueClubMap.has(oppId)) {
-            const extraClub = sqlite
-              .prepare(
-                `SELECT id, slot_key, name, short_name, nation_id, league_id, is_outer_world,
-                        primary_color, secondary_color, reputation, stadium_name, stadium_capacity,
-                        balance_usd, transfer_budget_usd, wage_budget_weekly_usd,
-                        facilities_json, staff_summary_json, tactical_cohesion,
-                        rival_club_ids_json, board_confidence
-                 FROM clubs WHERE id = ?`,
-              )
-              .get(oppId) as ClubRowRecord | undefined;
-            if (extraClub) {
-              leagueClubMap.set(oppId, mapClubRow(extraClub));
-            }
+    const nextCupTieRow = sqlite
+      .prepare(
+        `SELECT id, competition_id, kind, season_year, round_number, round_name, leg, date,
+                home_club_id, away_club_id, status, home_goals, away_goals, extra_time,
+                et_home_goals, et_away_goals, pen_home_goals, pen_away_goals, winner_club_id, prize_usd
+         FROM cup_ties
+         WHERE status = 'SCHEDULED' AND (home_club_id = ? OR away_club_id = ?)
+         ORDER BY date ASC, round_number ASC, id ASC
+         LIMIT 1`,
+      )
+      .get(club.id, club.id) as CupTieRowRecord | undefined;
+
+    const ensureClubsInMap = (clubIds: string[]): void => {
+      for (const cid of clubIds) {
+        if (!leagueClubMap.has(cid)) {
+          const extraClub = sqlite
+            .prepare(
+              `SELECT id, slot_key, name, short_name, nation_id, league_id, is_outer_world,
+                      primary_color, secondary_color, reputation, stadium_name, stadium_capacity,
+                      balance_usd, transfer_budget_usd, wage_budget_weekly_usd,
+                      facilities_json, staff_summary_json, tactical_cohesion,
+                      rival_club_ids_json, board_confidence
+               FROM clubs WHERE id = ?`,
+            )
+            .get(cid) as ClubRowRecord | undefined;
+          if (extraClub) {
+            leagueClubMap.set(cid, mapClubRow(extraClub));
           }
         }
       }
-      nextFixture = enrichFixture(rawNext, leagueClubMap);
+    };
+
+    let nextFixture: EnrichedFixture | null = null;
+    if (nextCupTieRow && (!nextFixtureRow || nextCupTieRow.date < nextFixtureRow.date)) {
+      const tie = mapCupTieRow(nextCupTieRow);
+      ensureClubsInMap([tie.homeClubId, tie.awayClubId]);
+      const compRow = sqlite
+        .prepare(
+          `SELECT id, kind, name, nation_id, season_year, current_round, total_rounds,
+                  status, winner_club_id, runner_up_club_id
+           FROM cup_competitions WHERE id = ?`,
+        )
+        .get(tie.competitionId) as CupCompetitionRowRecord | undefined;
+      nextFixture = enrichCupTieAsFixture(
+        tie,
+        leagueClubMap,
+        compRow ? mapCupCompetitionRow(compRow) : undefined,
+      );
+    } else if (nextFixtureRow) {
+      const rawNext = mapFixtureRow(nextFixtureRow);
+      ensureClubsInMap([rawNext.homeClubId, rawNext.awayClubId]);
+      let compName = league?.name ?? rawNext.leagueId;
+      if (rawNext.leagueId !== league?.id) {
+        const fxLeagueRow = sqlite
+          .prepare('SELECT name FROM leagues WHERE id = ?')
+          .get(rawNext.leagueId) as { name: string } | undefined;
+        if (fxLeagueRow) compName = fxLeagueRow.name;
+      }
+      nextFixture = {
+        ...enrichFixture(rawNext, leagueClubMap),
+        competitionName: compName,
+        roundName: `Matchday ${rawNext.round}`,
+        competitionKind: 'LEAGUE',
+      };
     }
 
     const squadRows = sqlite

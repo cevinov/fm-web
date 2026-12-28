@@ -21,12 +21,19 @@ export interface ServerConfig {
   trustProxy: boolean;
 }
 
+function parseTrustProxyEnv(raw: string | undefined): boolean {
+  if (raw === undefined || raw.trim() === '') return true;
+  const normalized = raw.trim().toLowerCase();
+  return normalized !== 'false' && normalized !== '0' && normalized !== 'no';
+}
+
 /**
  * Loads server configuration from environment variables with optional overrides.
+ * Supports both `FM_*` (Docker/production) and legacy unprefixed env vars.
  * Defaults to port 7779, USD currency, and EN language.
  */
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
-  const portRaw = process.env.PORT;
+  const portRaw = process.env.FM_PORT ?? process.env.PORT;
   const parsedPort = portRaw !== undefined ? Number.parseInt(portRaw, 10) : Number.NaN;
   const port =
     overrides.port !== undefined
@@ -35,33 +42,36 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
         ? parsedPort
         : DEFAULT_PORT;
 
-  const dataDir = path.resolve(
-    overrides.dataDir ?? (process.env.DATA_DIR?.trim() || DEFAULT_DATA_DIR),
-  );
+  const envDataDir = process.env.FM_DATA_DIR?.trim() || process.env.DATA_DIR?.trim();
+  const dataDir = path.resolve(overrides.dataDir ?? (envDataDir || DEFAULT_DATA_DIR));
 
+  const envWebDistDir =
+    process.env.FM_WEB_DIST_DIR?.trim() || process.env.WEB_DIST_DIR?.trim();
   let webDistDir: string | null;
   if (overrides.webDistDir === null) {
     webDistDir = null;
   } else if (overrides.webDistDir !== undefined) {
     webDistDir = path.resolve(overrides.webDistDir);
-  } else if (process.env.WEB_DIST_DIR?.trim()) {
-    webDistDir = path.resolve(process.env.WEB_DIST_DIR.trim());
+  } else if (envWebDistDir) {
+    webDistDir = path.resolve(envWebDistDir);
   } else {
     webDistDir = DEFAULT_WEB_DIST_DIR;
   }
 
   const adminUser = overrides.adminUser ?? (process.env.FM_ADMIN_USER?.trim() || undefined);
   const adminPass = overrides.adminPass ?? (process.env.FM_ADMIN_PASS || undefined);
+  const envHost = process.env.FM_HOST?.trim() || process.env.HOST?.trim();
+  const envTrustProxy = process.env.FM_TRUST_PROXY ?? process.env.TRUST_PROXY;
 
   return {
     port,
-    host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
+    host: overrides.host ?? (envHost || '0.0.0.0'),
     dataDir,
     webDistDir,
     adminUser,
     adminPass,
     currency: DEFAULT_CURRENCY,
     language: DEFAULT_LANGUAGE,
-    trustProxy: overrides.trustProxy ?? true,
+    trustProxy: overrides.trustProxy ?? parseTrustProxyEnv(envTrustProxy),
   };
 }

@@ -4,8 +4,6 @@ import { z } from 'zod';
 import {
   FREE_AGENT_CLUB_ID,
   findAvailableTakeoverClubs,
-  type Club,
-  type Fixture,
   type WorldSnapshot,
 } from '@fm-web/engine';
 import type { ServerConfig } from '../config.js';
@@ -15,6 +13,7 @@ import { metaSchema } from '../db/meta-schema.js';
 import { assertSafeId } from '../db/paths.js';
 import { getSaveMetaState, loadWorldSnapshot, persistWorldChanges } from '../db/save-db.js';
 import {
+  findNextUserMatch,
   getCompetitionDetails,
   getCompetitionsList,
   getDashboardData,
@@ -25,7 +24,6 @@ import {
   saveDbExists,
   saveUserClubTactic,
   withSaveLock,
-  type EnrichedFixture,
 } from '../db/save-queries.js';
 import { runAdvanceBurst, runSeasonRollover } from '../worker/sim-worker.js';
 import { stripAndMaskPlayerForApi } from './masking.js';
@@ -34,30 +32,6 @@ import { updateTacticSchema } from './tactic-schema.js';
 const continueBodySchema = z.object({
   maxDays: z.number().int().min(1).max(7).optional().default(7),
 });
-
-function findNextUserFixture(world: WorldSnapshot, userClubId: string): EnrichedFixture | null {
-  const scheduled = world.fixtures
-    .filter(
-      (f: Fixture) =>
-        f.status === 'SCHEDULED' && (f.homeClubId === userClubId || f.awayClubId === userClubId),
-    )
-    .sort((a, b) => a.date.localeCompare(b.date) || a.round - b.round || a.id.localeCompare(b.id));
-
-  if (scheduled.length === 0) {
-    return null;
-  }
-  const f = scheduled[0];
-  const clubMap = new Map<string, Club>(world.clubs.map((c) => [c.id, c]));
-  const home = clubMap.get(f.homeClubId);
-  const away = clubMap.get(f.awayClubId);
-  return {
-    ...f,
-    homeClubName: home?.name ?? f.homeClubId,
-    awayClubName: away?.name ?? f.awayClubId,
-    homeShortName: home?.shortName ?? f.homeClubId.slice(0, 3).toUpperCase(),
-    awayShortName: away?.shortName ?? f.awayClubId.slice(0, 3).toUpperCase(),
-  };
-}
 
 function updateMetaSaveProgress(
   metaDb: MetaDb,
@@ -336,7 +310,7 @@ export function registerGameRoutes(
 
       // 0. If the user manager has been sacked, stop immediately without advancing days
       if (world.managerState?.status === 'SACKED') {
-        const nextBefore = findNextUserFixture(world, meta.userClubId);
+        const nextBefore = findNextUserMatch(world, meta.userClubId);
         return {
           currentDate: world.currentDate,
           seasonYear: world.seasonYear,
@@ -365,7 +339,7 @@ export function registerGameRoutes(
           'autosave',
         );
 
-        const nextFixture = findNextUserFixture(rolled.world, meta.userClubId);
+        const nextFixture = findNextUserMatch(rolled.world, meta.userClubId);
         return {
           currentDate: rolled.world.currentDate,
           seasonYear: rolled.world.seasonYear,
@@ -383,7 +357,7 @@ export function registerGameRoutes(
       }
 
       // 2. Do not skip past an unplayed user fixture on or before the current date
-      const nextBefore = findNextUserFixture(world, meta.userClubId);
+      const nextBefore = findNextUserMatch(world, meta.userClubId);
       if (nextBefore && nextBefore.date <= world.currentDate) {
         return {
           currentDate: world.currentDate,
@@ -436,7 +410,7 @@ export function registerGameRoutes(
         );
       }
 
-      const nextFixture = findNextUserFixture(burst.world, meta.userClubId);
+      const nextFixture = findNextUserMatch(burst.world, meta.userClubId);
       const isSacked = burst.stopReason === 'SACKED' || burst.world.managerState?.status === 'SACKED';
       return {
         currentDate: burst.world.currentDate,

@@ -36,6 +36,15 @@ import type {
   PlayerPromise,
   PressConference,
 } from './m4.js';
+import type {
+  AwardRecord,
+  CupCompetition,
+  CupTie,
+  EuropeanStandingRow,
+  InternationalCapRecord,
+  InternationalTournamentSummary,
+  TrophyRecord,
+} from './m5.js';
 
 /** Standard 14 Football Manager positional codes. */
 export const POSITION_CODES = [
@@ -433,4 +442,11 @@ export interface WorldSnapshot {
   managerHistory?: ManagerHistoryEntry[];
   mediaHeat?: number;
   lastTeamMeetingDate?: string | null;
+  cupCompetitions?: CupCompetition[];
+  cupTies?: CupTie[];
+  europeanStandings?: EuropeanStandingRow[];
+  awardsHistory?: AwardRecord[];
+  trophies?: TrophyRecord[];
+  internationalStats?: InternationalCapRecord[];
+  internationalTournaments?: InternationalTournamentSummary[];
 }

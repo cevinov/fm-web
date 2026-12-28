@@ -20,6 +20,7 @@ import {
   Menu,
   MessagesSquare,
   Mic,
+  Palmtree,
   Play,
   Search,
   Shield,
@@ -39,6 +40,7 @@ import type {
 import type { NavTab } from '../../store/gameStore.js';
 import { formatFixtureCountdown } from '../../utils/format.js';
 import { ClubBadge } from '../common/ClubBadge.js';
+import { getCompetitionBadgeClass } from '../match/matchTypes.js';
 
 export interface AppShellProps {
   clubName: string;
@@ -64,6 +66,7 @@ export interface AppShellProps {
   isMatchday?: boolean;
   onSelectTab: (tab: NavTab) => void;
   onContinue: () => void;
+  onOpenHoliday?: () => void;
   continueLabel?: string;
   continueDisabled?: boolean;
   isContinuing?: boolean;
@@ -116,6 +119,7 @@ export function AppShell({
   isMatchday = false,
   onSelectTab,
   onContinue,
+  onOpenHoliday,
   continueLabel = 'Continue',
   continueDisabled = false,
   isContinuing = false,
@@ -416,6 +420,16 @@ export function AppShell({
                   >
                     {countdownLabel}
                   </span>
+                  {nextFixture.competitionName &&
+                  nextFixture.competitionKind &&
+                  nextFixture.competitionKind !== 'LEAGUE' ? (
+                    <span
+                      data-testid="topbar-competition-badge"
+                      className={`hidden xl:inline-block max-w-[140px] truncate rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${getCompetitionBadgeClass(nextFixture.competitionKind)}`}
+                    >
+                      {nextFixture.competitionName}
+                    </span>
+                  ) : null}
                   <span className="truncate max-w-[230px]">
                     <span className="font-semibold text-white">{nextFixture.homeShortName}</span>
                     <span className="mx-1 text-slate-500">v</span>
@@ -589,6 +603,19 @@ export function AppShell({
                   <span className="hidden sm:inline">
                     {checkpointSaving ? 'Saving...' : 'Checkpoint'}
                   </span>
+                </button>
+              ) : null}
+
+              {onOpenHoliday ? (
+                <button
+                  type="button"
+                  onClick={onOpenHoliday}
+                  disabled={isContinuing}
+                  title="Go on Holiday (Assistant Manager takes charge)"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2b3952] bg-[#151c28] px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-[#1d2638] hover:border-emerald-500/40 disabled:opacity-50 transition-colors"
+                >
+                  <Palmtree className="h-3.5 w-3.5 text-emerald-400" />
+                  <span className="hidden sm:inline">Holiday</span>
                 </button>
               ) : null}
 

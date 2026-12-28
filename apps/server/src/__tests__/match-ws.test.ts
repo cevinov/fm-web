@@ -5,7 +5,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { HIGHLIGHT_RING_TICKS } from '@fm-web/engine';
 import { buildApp } from '../app.js';
-import { closeSaveDbHandles, loadWorldSnapshot } from '../db/save-db.js';
+import { closeSaveDbHandles, loadWorldSnapshot, persistWorldChanges } from '../db/save-db.js';
 
 function extractCookiePair(setCookieHeader: string | string[] | undefined): string {
   const first = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
@@ -819,6 +819,129 @@ describe('Live Match WebSocket Host & Static SPA Hosting', () => {
       });
       expect(delRes.statusCode).toBe(200);
       expect(await closeCodeOnDelete).toBe(1001);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('hosts live WS matches for user European/Cup ties (including outer-world ephemeral squads), commits CupTie & matchReports, and serves analytics', async () => {
+    const app = await buildApp({ port: 0, dataDir: tmpDir });
+    try {
+      const addr = await app.listen({ port: 0, host: '127.0.0.1' });
+      const wsBase = addr.replace('http://', 'ws://');
+
+      const setup = await app.inject({
+        method: 'POST',
+        url: '/api/auth/setup',
+        payload: { username: 'boss', password: 'strong-password-123' },
+      });
+      const cookie = extractCookiePair(setup.headers['set-cookie']);
+
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/saves',
+        headers: { cookie },
+        payload: { name: 'Cup WS Test', managerName: 'Alex', clubSlotKey: 'eng-t1-01', seed: 77 },
+      });
+      const { saveId, save } = created.json();
+      const userClubId = save.userClubId as string;
+
+      // Pick a user Champions Cup tie against an outer-world club and strip outer-world players to test ephemeral squad fallback
+      const world = loadWorldSnapshot(tmpDir, saveId);
+      const outerIds = new Set(world.clubs.filter((c) => c.isOuterWorld).map((c) => c.id));
+      const userEuroTie = (world.cupTies ?? []).find(
+        (t) =>
+          t.kind === 'CHAMPIONS_CUP' &&
+          t.status === 'SCHEDULED' &&
+          ((t.homeClubId === userClubId && outerIds.has(t.awayClubId)) ||
+            (t.awayClubId === userClubId && outerIds.has(t.homeClubId))),
+      ) ?? (world.cupTies ?? []).find(
+        (t) =>
+          t.kind === 'CHAMPIONS_CUP' &&
+          t.status === 'SCHEDULED' &&
+          (t.homeClubId === userClubId || t.awayClubId === userClubId),
+      )!;
+      expect(userEuroTie).toBeDefined();
+
+      world.players = world.players.filter((p) => !outerIds.has(p.clubId));
+      world.currentDate = userEuroTie.date;
+      persistWorldChanges(tmpDir, saveId, world);
+
+      const ws = new WebSocket(`${wsBase}/ws/match/${saveId}/${userEuroTie.id}`, {
+        headers: { cookie },
+      });
+      const snapMsg = await waitForNextMessage<{
+        type: string;
+        clubMeta: {
+          fixtureId: string;
+          competitionName?: string;
+          roundName?: string;
+          competitionKind?: string;
+          homePlayers: unknown[];
+          awayPlayers: unknown[];
+        };
+      }>(ws);
+      expect(snapMsg.type).toBe('snapshot');
+      expect(snapMsg.clubMeta.fixtureId).toBe(userEuroTie.id);
+      expect(snapMsg.clubMeta.competitionKind).toBe('CHAMPIONS_CUP');
+      expect(snapMsg.clubMeta.competitionName).toBe('European Champions Cup');
+      expect(snapMsg.clubMeta.roundName).toBe(userEuroTie.roundName);
+      expect(snapMsg.clubMeta.homePlayers.length).toBeGreaterThanOrEqual(11);
+      expect(snapMsg.clubMeta.awayPlayers.length).toBeGreaterThanOrEqual(11);
+
+      const ftPromise = waitForMatchingMessage<{
+        type: string;
+        report: {
+          fixtureId: string;
+          homeGoals: number;
+          awayGoals: number;
+          cupOutcome?: { competitionId: string; kind: string; roundName: string };
+        };
+      }>(ws, (m) => m.type === 'fullTime');
+      ws.send(JSON.stringify({ type: 'instantResult' }));
+      const ftMsg = await ftPromise;
+
+      expect(ftMsg.report.fixtureId).toBe(userEuroTie.id);
+      expect(ftMsg.report.cupOutcome).toBeDefined();
+      expect(ftMsg.report.cupOutcome?.kind).toBe('CHAMPIONS_CUP');
+      await closeSocket(ws);
+
+      // Verify SQLite persistence: CupTie status === 'PLAYED' and matchReports[tieId] exists
+      const afterWorld = loadWorldSnapshot(tmpDir, saveId);
+      const savedTie = afterWorld.cupTies!.find((t) => t.id === userEuroTie.id)!;
+      expect(savedTie.status).toBe('PLAYED');
+      expect(savedTie.homeGoals).toBe(ftMsg.report.homeGoals);
+      expect(savedTie.awayGoals).toBe(ftMsg.report.awayGoals);
+      expect(afterWorld.matchReports?.[userEuroTie.id]).toBeDefined();
+      expect(afterWorld.matchReports?.[userEuroTie.id]?.cupOutcome?.kind).toBe('CHAMPIONS_CUP');
+
+      // Verify GET /matches/:tieId/analytics returns 200 with valid analytics & cup metadata
+      const analyticsRes = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${saveId}/matches/${userEuroTie.id}/analytics`,
+        headers: { cookie },
+      });
+      expect(analyticsRes.statusCode).toBe(200);
+      const analyticsBody = analyticsRes.json();
+      expect(analyticsBody.fixtureId).toBe(userEuroTie.id);
+      expect(analyticsBody.analytics.heatGrid).toHaveLength(24);
+      expect(analyticsBody.competitionName).toBe('European Champions Cup');
+      expect(analyticsBody.roundName).toBe(userEuroTie.roundName);
+      expect(analyticsBody.date).toBe(userEuroTie.date);
+      expect(analyticsBody.cupOutcome?.kind).toBe('CHAMPIONS_CUP');
+
+      // Reconnecting to the played tie returns fullTime immediately (alreadyPlayed path)
+      const wsAfter = new WebSocket(`${wsBase}/ws/match/${saveId}/${userEuroTie.id}`, {
+        headers: { cookie },
+      });
+      const replayFt = await waitForNextMessage<{
+        type: string;
+        report: { fixtureId: string; cupOutcome?: { kind: string } };
+      }>(wsAfter);
+      expect(replayFt.type).toBe('fullTime');
+      expect(replayFt.report.fixtureId).toBe(userEuroTie.id);
+      expect(replayFt.report.cupOutcome?.kind).toBe('CHAMPIONS_CUP');
+      await closeSocket(wsAfter);
     } finally {
       await app.close();
     }
