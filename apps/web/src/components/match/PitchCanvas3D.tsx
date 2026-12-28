@@ -265,7 +265,7 @@ function createShirtSprite(number: number, textColor: string, bgColor: string): 
   return sprite;
 }
 
-function buildGoalMesh(sideSign: -1 | 1): THREE.Group {
+function buildGoalMesh(sideSign: -1 | 1): { group: THREE.Group; net: THREE.Mesh } {
   const g = new THREE.Group();
   const postMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.25 });
   const netMat = new THREE.MeshBasicMaterial({
@@ -292,10 +292,13 @@ function buildGoalMesh(sideSign: -1 | 1): THREE.Group {
 
   g.add(leftPost, rightPost, crossbar, netBox);
   g.position.set(sideSign * HALF_L, 0, 0);
-  return g;
+  return { group: g, net: netBox };
 }
 
-function buildStadiumEnvironment(scene: THREE.Scene, homeColorHex: number): void {
+function buildStadiumEnvironment(
+  scene: THREE.Scene,
+  homeColorHex: number,
+): { leftNet: THREE.Mesh; rightNet: THREE.Mesh } {
   // Base dark ground plane outside stadium
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(340, 260),
@@ -328,8 +331,9 @@ function buildStadiumEnvironment(scene: THREE.Scene, homeColorHex: number): void
   scene.add(northBoard, southBoard, westBoard, eastBoard);
 
   // Goals & nets
-  scene.add(buildGoalMesh(-1));
-  scene.add(buildGoalMesh(1));
+  const leftGoal = buildGoalMesh(-1);
+  const rightGoal = buildGoalMesh(1);
+  scene.add(leftGoal.group, rightGoal.group);
 
   // Stylized low-poly tiered stands
   const standConcrete = new THREE.MeshStandardMaterial({ color: 0x202b3d, roughness: 0.9 });
@@ -378,6 +382,7 @@ function buildStadiumEnvironment(scene: THREE.Scene, homeColorHex: number): void
     head.lookAt(0, 0, 0);
     scene.add(pole, head);
   }
+  return { leftNet: leftGoal.net, rightNet: rightGoal.net };
 }
 
 function createPlayerRig(fillHex: number, trimHex: number, textHex: number, shirtNumber: number): PlayerMeshRig {
@@ -498,15 +503,40 @@ export function PitchCanvas3D({
     buf.durationMs = elapsed;
   }, [latestFrame]);
 
-  // Brief celebratory goal flash badge for the latest goal/incident
+  // Brief celebratory goal flash badge + net ripple trigger for the latest goal/incident
+  const goalFxRef = useRef<{ startedAtMs: number; scoringSide: 'home' | 'away' | null; lastEventId: string | null }>({
+    startedAtMs: 0,
+    scoringSide: null,
+    lastEventId: null,
+  });
+
   const latestGoalEvent = useMemo(() => {
     const last = events[events.length - 1];
     if (!last) return null;
-    if (last.type === 'GOAL' || last.type === 'PENALTY_AWARDED' || last.type === 'RED_CARD') {
+    if (last.type === 'GOAL' || last.type === 'OWN_GOAL' || last.type === 'PENALTY_AWARDED' || last.type === 'RED_CARD') {
       return last;
     }
     return null;
   }, [events]);
+
+  useEffect(() => {
+    if (!latestGoalEvent) return;
+    if (
+      (latestGoalEvent.type === 'GOAL' || latestGoalEvent.type === 'OWN_GOAL') &&
+      goalFxRef.current.lastEventId !== latestGoalEvent.id
+    ) {
+      goalFxRef.current = {
+        startedAtMs: performance.now(),
+        scoringSide: latestGoalEvent.side === 'away' ? 'away' : 'home',
+        lastEventId: latestGoalEvent.id,
+      };
+    }
+  }, [latestGoalEvent]);
+
+  const ballOwner = useMemo(() => {
+    if (!latestFrame?.ball.ownerPlayerId) return null;
+    return latestFrame.players.find((p) => p.playerId === latestFrame.ball.ownerPlayerId) ?? null;
+  }, [latestFrame]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -571,7 +601,7 @@ export function PitchCanvas3D({
     sun.shadow.camera.bottom = -d;
     scene.add(sun);
 
-    buildStadiumEnvironment(scene, kitRef.current.home.fill);
+    const { leftNet, rightNet } = buildStadiumEnvironment(scene, kitRef.current.home.fill);
 
     // Ball + grounded contact shadow
     const ballMesh = new THREE.Mesh(
@@ -618,8 +648,8 @@ export function PitchCanvas3D({
       let ballZ = 0;
 
       if (buf.nextFrame) {
-        const alpha = clamp((now - buf.receivedAtMs) / Math.max(40, buf.durationMs), 0, 1);
-        const frame = interpolateMatchFrame(buf.prevFrame, buf.nextFrame, alpha);
+        const alpha = clamp((now - buf.receivedAtMs) / Math.max(35, buf.durationMs), 0, 1);
+        const frame = interpolateMatchFrame(buf.prevFrame, buf.nextFrame, alpha, true);
 
         ballX = frame.ball.x;
         ballY = frame.ball.y;
@@ -680,8 +710,23 @@ export function PitchCanvas3D({
         }
       }
 
+      // Subtle goal-net ripple & brief celebration camera zoom for 1.8s after a goal
+      const goalAge = now - goalFxRef.current.startedAtMs;
+      const inGoalFx = goalFxRef.current.scoringSide !== null && goalAge >= 0 && goalAge < 1800;
+      const ripple = inGoalFx ? 1 + Math.sin(goalAge * 0.032) * 0.16 * (1 - goalAge / 1800) : 1;
+      rightNet.scale.set(goalFxRef.current.scoringSide === 'home' ? ripple : 1, 1, 1);
+      leftNet.scale.set(goalFxRef.current.scoringSide === 'away' ? ripple : 1, 1, 1);
+
       const targetPose = computeMatch3DCameraPose(cameraModeRef.current, ballX, ballY, ballZ);
-      camPos.lerp(new THREE.Vector3(targetPose.position.x, targetPose.position.y, targetPose.position.z), 0.08);
+      const zoomFactor = inGoalFx ? 0.84 : 1;
+      camPos.lerp(
+        new THREE.Vector3(
+          targetPose.position.x * zoomFactor + targetPose.lookAt.x * (1 - zoomFactor),
+          targetPose.position.y * (inGoalFx ? 0.88 : 1),
+          targetPose.position.z * zoomFactor + targetPose.lookAt.z * (1 - zoomFactor),
+        ),
+        0.08,
+      );
       camLook.lerp(new THREE.Vector3(targetPose.lookAt.x, targetPose.lookAt.y, targetPose.lookAt.z), 0.12);
       camera.position.copy(camPos);
       camera.lookAt(camLook);
@@ -719,6 +764,25 @@ export function PitchCanvas3D({
       {latestGoalEvent ? (
         <div className="pointer-events-none absolute right-3 top-3 rounded bg-amber-500/90 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-950 shadow">
           {latestGoalEvent.type.replace(/_/g, ' ')}!
+        </div>
+      ) : null}
+      {ballOwner ? (
+        <div
+          data-testid="pitch-3d-ball-owner"
+          className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-1.5 rounded border border-white/15 bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-slate-100 shadow"
+        >
+          <span
+            className="inline-block h-2 w-2 rounded-full"
+            style={{
+              backgroundColor:
+                ballOwner.clubSide === 'home' ? homeClub.primaryColor : awayClub.primaryColor,
+            }}
+          />
+          <span className="fm-tabular text-emerald-300">#{ballOwner.shirtNumber}</span>
+          <span>{ballOwner.name}</span>
+          <span className="text-[10px] uppercase text-slate-400">
+            ({ballOwner.clubSide === 'home' ? homeClub.shortName : awayClub.shortName})
+          </span>
         </div>
       ) : null}
     </div>

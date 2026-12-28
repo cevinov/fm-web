@@ -615,13 +615,15 @@ export function updateAgentTargets(
         : -gameState.homeScoreDiff
       : 0;
     const matchMinute = gameState?.minute ?? 1;
-    // Dynamic game-state shift: chasing late pushes higher, defending a narrow lead late drops deeper
+    // Dynamic game-state shift: chasing late pushes higher; defending narrow lead late or cruising 3+ up controls tempo
     const lateUrgencyShift =
       matchMinute >= 65 && sideScoreDiff < 0
         ? clampNumber((matchMinute - 60) / 30, 0, 1) * (sideScoreDiff <= -2 ? 0.06 : 0.045)
-        : matchMinute >= 74 && sideScoreDiff === 1
-          ? -clampNumber((matchMinute - 72) / 18, 0, 1) * 0.045
-          : 0;
+        : sideScoreDiff >= 3
+          ? -0.045
+          : matchMinute >= 74 && sideScoreDiff === 1
+            ? -clampNumber((matchMinute - 72) / 18, 0, 1) * 0.045
+            : 0;
     const mentalityShift = MENTALITY_ATTACK_SHIFT[tactic.mentality] + lateUrgencyShift;
     const defLineShift = DEF_LINE_SHIFT[tactic.instructions.defensiveLine] + lateUrgencyShift * 0.65;
     const widthScale = WIDTH_SCALE[tactic.instructions.width];
@@ -940,9 +942,13 @@ export function decideOnBallAction(
   const gameStateRiskMult =
     matchMinute >= 65 && sideScoreDiff < 0
       ? 1.18
-      : matchMinute >= 74 && sideScoreDiff === 1
-        ? 0.86
-        : 1.0;
+      : sideScoreDiff >= 3
+        ? 0.6
+        : sideScoreDiff === 2 && matchMinute >= 50
+          ? 0.78
+          : matchMinute >= 74 && sideScoreDiff === 1
+            ? 0.86
+            : 1.0;
   const mentalityRisk = MENTALITY_RISK_MULT[tactic.mentality] * gameStateRiskMult;
   const attX = getAttackingX(carrier.x, side);
   const goalX = side === 'home' ? PITCH_LENGTH : 0;
@@ -1087,10 +1093,11 @@ export function decideOnBallAction(
     else if (tactic.instructions.focusPlay === 'BOTH_FLANKS' && (mateTeamY < 24 || mateTeamY > 44)) flankBonus = 1.15;
     else if (tactic.instructions.focusPlay === 'MIDDLE' && Math.abs(mate.y - GOAL_Y_CENTER) < 16) flankBonus = 1.15;
 
+    const progressionWeight = attX < 72 ? 0.78 : 0.72;
     const score =
       (cfg.passBaseScore +
         distFit * cfg.passDistFitWeight +
-        progression * 0.72 * mentalityRisk +
+        progression * progressionWeight * mentalityRisk +
         clampNumber(matePressure.nearestDefenderDist / 12, 0, 0.45) -
         laneRisk * cfg.passLaneRiskPenalty -
         matePressure.pressure * 0.42 +

@@ -208,9 +208,11 @@ describe('PitchCanvas helpers & fallback', () => {
     expect(midPlayer.x).toBeCloseTo(p0.x + 2, 4);
     expect(midPlayer.y).toBeCloseTo(p0.y - 1, 4);
 
-    // Jump > 3 ticks snaps cleanly to nextFrame instead of streaking across pitch
+    // Jump > 3 ticks snaps cleanly to nextFrame by default, but glides smoothly when allowTurboGlide=true
     const jumped = interpolateMatchFrame(f1, { ...f2Modified, tick: f1.tick + 12 }, 0.25);
     expect(jumped.ball.x).toBe(f2Modified.ball.x);
+    const glided = interpolateMatchFrame(f1, { ...f2Modified, tick: f1.tick + 25 }, 0.5, true);
+    expect(glided.ball.x).toBeCloseTo(f1.ball.x + 5, 4);
   });
 
   it('prevents kit color clashes between clubs with similar primary colors', () => {

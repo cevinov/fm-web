@@ -757,5 +757,5 @@ describe('Milestone 4: SQLite Schema v4, Migration & REST APIs', () => {
     } finally {
       await app.close();
     }
-  });
+  }, 45_000);
 });

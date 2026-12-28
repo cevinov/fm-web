@@ -521,7 +521,7 @@ describe('SackedModal & App Integration', () => {
     await waitFor(() => {
       expect(screen.getByRole('dialog', { name: /Sacked by the Board/i })).toBeTruthy();
     });
-    expect(screen.getByText(/Club Finances & Board Confidence/i)).toBeTruthy();
+    expect(await screen.findByText(/Club Finances & Board Confidence/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Return to Save Manager/i })).toBeTruthy();
   });
 });

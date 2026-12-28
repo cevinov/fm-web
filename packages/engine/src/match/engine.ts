@@ -1902,9 +1902,9 @@ export class LiveMatchSession {
     const onTargetBase = clampNumber(0.45 + xg * 0.45, 0.45, 0.85);
     const baseGoalGivenOnTarget = clampNumber(xg / onTargetBase, 0.05, 0.9);
     const gkAdjGoalProb = clampNumber(
-      baseGoalGivenOnTarget * (0.8 - gkSkill * 0.25 + gkDistPenalty),
+      baseGoalGivenOnTarget * (0.88 - gkSkill * 0.28 + gkDistPenalty),
       0.04,
-      0.8,
+      0.82,
     );
 
     if (this.rng.next() < gkAdjGoalProb) {
