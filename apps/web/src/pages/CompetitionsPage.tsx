@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { EuropeanQualificationZone, StandingRow } from '@fm-web/engine';
-import { Award, Calendar, Crown, Globe, Shield, Trophy } from 'lucide-react';
+import { Award, BarChart3, Calendar, Crown, Globe, Shield, Trophy } from 'lucide-react';
 import {
   apiClient,
   type CupsResponse,
@@ -8,6 +8,7 @@ import {
   type EnrichedCupTie,
   type EuropeResponse,
 } from '../api/client.js';
+import { MatchReportModal } from '../components/match/MatchReportModal.js';
 import { useGameStore } from '../store/gameStore.js';
 import { formatSeasonLabel, formatUsd } from '../utils/format.js';
 import { AwardsPage } from './AwardsPage.js';
@@ -108,7 +109,15 @@ function groupTiesByRound(ties: EnrichedCupTie[]): Array<{
   return Array.from(map.values()).sort((a, b) => b.roundNumber - a.roundNumber);
 }
 
-function CupTieCard({ tie, userClubId }: { tie: EnrichedCupTie; userClubId: string }) {
+function CupTieCard({
+  tie,
+  userClubId,
+  onViewReport,
+}: {
+  tie: EnrichedCupTie;
+  userClubId: string;
+  onViewReport?: (tieId: string, title: string) => void;
+}) {
   const isPlayed = tie.status === 'PLAYED';
   const homeWon = isPlayed && tie.winnerClubId === tie.homeClubId;
   const awayWon = isPlayed && tie.winnerClubId === tie.awayClubId;
@@ -148,6 +157,17 @@ function CupTieCard({ tie, userClubId }: { tie: EnrichedCupTie; userClubId: stri
             <span className="text-emerald-300/90 font-semibold">
               {formatUsd(tie.prizeUsd)}
             </span>
+          ) : null}
+          {isPlayed && onViewReport ? (
+            <button
+              type="button"
+              data-testid={`tie-report-btn-${tie.id}`}
+              onClick={() => onViewReport(tie.id, `${tie.homeClubName} vs ${tie.awayClubName}`)}
+              className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200 transition-colors"
+            >
+              <BarChart3 className="h-2.5 w-2.5" />
+              <span>Report</span>
+            </button>
           ) : null}
         </div>
       </div>
@@ -261,6 +281,13 @@ export function CompetitionsPage() {
 
   const [viewTab, setViewTab] = useState<CompetitionViewTab>('LEAGUES');
   const [fixtureTab, setFixtureTab] = useState<FixtureTab>('UPCOMING');
+  const [selectedReportFixtureId, setSelectedReportFixtureId] = useState<string | null>(null);
+  const [selectedReportTitle, setSelectedReportTitle] = useState<string | undefined>(undefined);
+
+  const openMatchReport = (fixtureId: string, title?: string) => {
+    setSelectedReportFixtureId(fixtureId);
+    setSelectedReportTitle(title);
+  };
 
   // Domestic Cups state
   const [cupsData, setCupsData] = useState<CupsResponse | null>(null);
@@ -762,15 +789,33 @@ export function CompetitionsPage() {
                             involvesUser ? 'bg-sky-500/10' : ''
                           }`}
                         >
-                          <div className="fm-tabular flex items-center justify-between text-[10px] text-slate-500 mb-1">
+                          <div className="fm-tabular flex items-center justify-between gap-2 text-[10px] text-slate-500 mb-1">
                             <span>
                               Round {fix.round} · {fix.date}
                             </span>
-                            {fix.isDerby ? (
-                              <span className="rounded bg-amber-500/20 px-1.5 py-0.2 text-[9px] font-bold uppercase text-amber-300">
-                                Derby
-                              </span>
-                            ) : null}
+                            <div className="flex items-center gap-1.5">
+                              {fix.isDerby ? (
+                                <span className="rounded bg-amber-500/20 px-1.5 py-0.2 text-[9px] font-bold uppercase text-amber-300">
+                                  Derby
+                                </span>
+                              ) : null}
+                              {fix.status === 'PLAYED' ? (
+                                <button
+                                  type="button"
+                                  data-testid={`fixture-report-btn-${fix.id}`}
+                                  onClick={() =>
+                                    openMatchReport(
+                                      fix.id,
+                                      `${fix.homeClubName} vs ${fix.awayClubName}`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200 transition-colors"
+                                >
+                                  <BarChart3 className="h-2.5 w-2.5" />
+                                  <span>Report</span>
+                                </button>
+                              ) : null}
+                            </div>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <span
@@ -896,6 +941,7 @@ export function CompetitionsPage() {
                             key={tie.id}
                             tie={tie}
                             userClubId={cupsData.userClubId}
+                            onViewReport={openMatchReport}
                           />
                         ))}
                       </div>
@@ -1106,6 +1152,7 @@ export function CompetitionsPage() {
                             key={tie.id}
                             tie={tie}
                             userClubId={europeData.userClubId}
+                            onViewReport={openMatchReport}
                           />
                         ))}
                       </div>
@@ -1124,6 +1171,19 @@ export function CompetitionsPage() {
 
       {/* AWARDS & HALL OF FAME TAB */}
       {viewTab === 'AWARDS' ? <AwardsPage saveId={activeSaveId ?? undefined} /> : null}
+
+      {/* POST-MATCH REPORT & ANALYTICS MODAL */}
+      {activeSaveId && selectedReportFixtureId ? (
+        <MatchReportModal
+          saveId={activeSaveId}
+          fixtureId={selectedReportFixtureId}
+          fallbackTitle={selectedReportTitle}
+          onClose={() => {
+            setSelectedReportFixtureId(null);
+            setSelectedReportTitle(undefined);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

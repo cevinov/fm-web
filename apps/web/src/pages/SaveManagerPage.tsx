@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -24,7 +24,10 @@ import { ClubBadge } from '../components/common/ClubBadge.js';
 import { StatusBanner } from '../components/common/StatusBanner.js';
 import { PackManagerPanel } from '../components/saves/PackManagerPanel.js';
 import { SaveCheckpointsPanel } from '../components/saves/SaveCheckpointsPanel.js';
-import { DataGuidePage } from './DataGuidePage.js';
+
+const DataGuidePage = lazy(() =>
+  import('./DataGuidePage.js').then((m) => ({ default: m.DataGuidePage })),
+);
 
 /**
  * Career Save Manager, Database Pack Manager, and New Career Launch workflow.
@@ -217,7 +220,15 @@ export function SaveManagerPage() {
         ) : null}
 
         {hubView === 'guide' ? (
-          <DataGuidePage onOpenPackManager={() => setHubView('hub')} />
+          <Suspense
+            fallback={
+              <div className="fm-panel rounded-lg p-8 text-center text-xs text-slate-400">
+                Loading Data Packs Guide...
+              </div>
+            }
+          >
+            <DataGuidePage onOpenPackManager={() => setHubView('hub')} />
+          </Suspense>
         ) : (
         <>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { MatchReport } from '@fm-web/engine';
+import { DEFAULT_TEAM_INSTRUCTIONS, buildMatchAnalytics, type MatchReport } from '@fm-web/engine';
 import {
+  ApiError,
   apiClient,
   type AwardsResponse,
   type CupsResponse,
+  type DashboardPayload,
   type EnrichedEuropeanRow,
   type EuropeResponse,
 } from '../api/client.js';
@@ -13,6 +15,7 @@ import { MatchAnalyticsMaps } from '../components/match/MatchAnalyticsMaps.js';
 import { FullTimeSummary } from '../components/match/MatchPanels.js';
 import type { MatchClubMeta } from '../components/match/matchTypes.js';
 import { CompetitionsPage } from '../pages/CompetitionsPage.js';
+import { InboxPage } from '../pages/InboxPage.js';
 import { SaveManagerPage } from '../pages/SaveManagerPage.js';
 import { useGameStore } from '../store/gameStore.js';
 
@@ -781,5 +784,311 @@ describe('Milestone 5 Web UI', () => {
     expect(card.textContent).toContain('Real Madrid');
     expect(card.textContent).toContain('Chelsea');
     expect(card.textContent).toContain('Skipped 3 women’s league rows automatically');
+  });
+
+  it('opens MatchReportModal from CompetitionsPage played fixtures, renders analytics, and handles 404 gracefully', async () => {
+    const report = makeSampleMatchReport();
+    const analytics = buildMatchAnalytics(report);
+
+    vi.spyOn(apiClient, 'getCompetitions').mockResolvedValue({
+      nations: [{ id: 'nat-eng', code: 'ENG', name: 'England', reputation: 95 }],
+      leagues: [
+        {
+          id: 'league-eng-t1',
+          slotKey: 'eng-t1',
+          nationId: 'nat-eng',
+          name: 'Premier Division',
+          tier: 1,
+          teamCount: 20,
+          promotionSpots: 0,
+          promotionPlayoffSpots: 0,
+          relegationSpots: 3,
+          relegationPlayoffSpots: 0,
+          reputation: 95,
+        },
+      ],
+      userClubId: 'club-home',
+      userLeagueId: 'league-eng-t1',
+    });
+
+    vi.spyOn(apiClient, 'getCompetitionDetails').mockResolvedValue({
+      league: {
+        id: 'league-eng-t1',
+        slotKey: 'eng-t1',
+        nationId: 'nat-eng',
+        name: 'Premier Division',
+        tier: 1,
+        teamCount: 20,
+        promotionSpots: 0,
+        promotionPlayoffSpots: 0,
+        relegationSpots: 3,
+        relegationPlayoffSpots: 0,
+        reputation: 95,
+      },
+      standings: [],
+      fixtures: [
+        {
+          id: 'fix-m5-01',
+          leagueId: 'league-eng-t1',
+          seasonYear: 2025,
+          round: 11,
+          date: '2025-11-08',
+          homeClubId: 'club-home',
+          awayClubId: 'club-away',
+          status: 'PLAYED',
+          homeGoals: 2,
+          awayGoals: 1,
+          isDerby: true,
+          homeClubName: 'West London Blues',
+          awayClubName: 'North London Red',
+          homeShortName: 'WLB',
+          awayShortName: 'NLR',
+        },
+        {
+          id: 'fix-quick-sim',
+          leagueId: 'league-eng-t1',
+          seasonYear: 2025,
+          round: 10,
+          date: '2025-11-01',
+          homeClubId: 'club-other-a',
+          awayClubId: 'club-other-b',
+          status: 'PLAYED',
+          homeGoals: 1,
+          awayGoals: 0,
+          isDerby: false,
+          homeClubName: 'Merseyside Red',
+          awayClubName: 'Manchester Sky',
+          homeShortName: 'MER',
+          awayShortName: 'MSY',
+        },
+      ],
+      clubs: [],
+      seasonYear: 2025,
+      currentDate: '2025-11-10',
+      userClubId: 'club-home',
+    });
+
+    const analyticsSpy = vi
+      .spyOn(apiClient, 'getMatchAnalytics')
+      .mockImplementation(async (_saveId, fixtureId) => {
+        if (fixtureId === 'fix-m5-01') {
+          return {
+            fixtureId: 'fix-m5-01',
+            report,
+            analytics,
+            competitionName: 'Premier Division',
+            roundName: 'Matchday 11',
+            date: '2025-11-08',
+            homeClub: {
+              id: 'club-home',
+              name: 'West London Blues',
+              shortName: 'WLB',
+              primaryColor: '#034694',
+              secondaryColor: '#ffffff',
+              leagueId: 'league-eng-t1',
+            },
+            awayClub: {
+              id: 'club-away',
+              name: 'North London Red',
+              shortName: 'NLR',
+              primaryColor: '#dc2626',
+              secondaryColor: '#ffffff',
+              leagueId: 'league-eng-t1',
+            },
+          };
+        }
+        throw new ApiError(404, 'Match report not found');
+      });
+
+    render(<CompetitionsPage />);
+
+    // Switch schedule to Results tab and open detailed report
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /results \(2\)/i })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /results \(2\)/i }));
+
+    fireEvent.click(screen.getByTestId('fixture-report-btn-fix-m5-01'));
+
+    await waitFor(() => {
+      expect(analyticsSpy).toHaveBeenCalledWith('save-m5-ui', 'fix-m5-01');
+    });
+
+    const scoreboard = await screen.findByTestId('match-report-scoreboard');
+    expect(scoreboard.textContent).toContain('West London Blues');
+    expect(scoreboard.textContent).toContain('North London Red');
+    expect(scoreboard.textContent).toContain('2 - 1');
+    expect(screen.getByTestId('match-report-competition-badge').textContent).toContain(
+      'Premier Division · Matchday 11',
+    );
+    expect(screen.getByTestId('match-report-stats-strip').textContent).toContain('58%');
+    expect(screen.getByTestId('match-report-stats-strip').textContent).toContain('1.42');
+    expect(screen.getByTestId('match-analytics-maps')).toBeTruthy();
+    expect(screen.getByTestId('shot-map-svg')).toBeTruthy();
+
+    // Close modal via close button
+    fireEvent.click(screen.getByLabelText(/close match report/i));
+    expect(screen.queryByTestId('match-report-modal')).toBeNull();
+
+    // Open a quick-simmed fixture -> graceful 404 message
+    fireEvent.click(screen.getByTestId('fixture-report-btn-fix-quick-sim'));
+    const errorBox = await screen.findByTestId('match-report-error');
+    expect(errorBox.textContent).toContain(
+      'Detailed match report & shot map are not stored for this quick-simulated fixture.',
+    );
+  });
+
+  it('renders FullTimeSummary cupOutcome competition/round badge with AET and Penalty Shootout readout', () => {
+    const baseReport = makeSampleMatchReport();
+    const cupReport: MatchReport = {
+      ...baseReport,
+      homeGoals: 1,
+      awayGoals: 1,
+      cupOutcome: {
+        competitionId: 'cup-eng-2025',
+        competitionName: 'FA Challenge Cup',
+        kind: 'DOMESTIC_CUP',
+        roundName: 'Quarter-Finals',
+        leg: 1,
+        extraTime: true,
+        etHomeGoals: 1,
+        etAwayGoals: 1,
+        penHomeGoals: 5,
+        penAwayGoals: 4,
+        winnerClubId: 'club-home',
+      },
+    };
+
+    render(
+      <FullTimeSummary
+        report={cupReport}
+        clubMeta={{
+          ...makeSampleClubMeta(),
+          competitionName: 'FA Challenge Cup',
+          roundName: 'Quarter-Finals',
+          competitionKind: 'DOMESTIC_CUP',
+        }}
+        onReturnToInbox={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('fulltime-competition-badge').textContent).toContain(
+      'FA Challenge Cup · Quarter-Finals',
+    );
+    expect(screen.getByTestId('fulltime-aet-badge').textContent).toContain('AET 2–2');
+    expect(screen.getByTestId('fulltime-pens-badge').textContent).toContain('Pens 5–4');
+    expect(screen.getByTestId('full-time-summary').textContent).toContain('VICTORY');
+  });
+
+  it('displays nextFixture competitionName & roundName badge on Dashboard/Inbox Next Fixture card for Domestic Cup and Champions Cup', () => {
+    vi.spyOn(apiClient, 'getInbox').mockResolvedValue({
+      messages: [],
+      unreadCount: 0,
+      unreadMandatoryCount: 0,
+    });
+
+    const baseDashboard: DashboardPayload = {
+      saveId: 'save-m5-ui',
+      managerName: 'Enzo Boss',
+      seasonYear: 2025,
+      currentDate: '2025-11-05',
+      currency: 'USD',
+      language: 'EN',
+      club: {
+        id: 'club-home',
+        slotKey: 'eng-t1-01',
+        name: 'West London Blues',
+        shortName: 'WLB',
+        nationId: 'nat-eng',
+        leagueId: 'league-eng-t1',
+        isOuterWorld: false,
+        primaryColor: '#034694',
+        secondaryColor: '#ffffff',
+        reputation: 90,
+        stadiumName: 'Bridge Arena',
+        stadiumCapacity: 42000,
+        balanceUsd: 120_000_000,
+        transferBudgetUsd: 55_000_000,
+        wageBudgetWeeklyUsd: 3_200_000,
+        facilities: {
+          training: 18,
+          youth: 19,
+          medical: 17,
+          youthRecruitment: 18,
+          juniorCoaching: 18,
+        },
+        staffSummary: {
+          coaching: 17,
+          tacticalPrep: 18,
+          scouting: 16,
+          medical: 17,
+          sportsScience: 16,
+          youthDev: 17,
+        },
+        boardConfidence: 78,
+        tacticalCohesion: 80,
+      },
+      nextFixture: {
+        id: 'tie-fa-r32',
+        leagueId: 'cup-eng-2025',
+        seasonYear: 2025,
+        round: 2,
+        date: '2025-11-08',
+        homeClubId: 'club-home',
+        awayClubId: 'club-away',
+        status: 'SCHEDULED',
+        homeGoals: null,
+        awayGoals: null,
+        isDerby: false,
+        homeClubName: 'West London Blues',
+        awayClubName: 'North London Red',
+        homeShortName: 'WLB',
+        awayShortName: 'NLR',
+        competitionName: 'FA Challenge Cup',
+        roundName: 'Round of 32',
+        competitionKind: 'DOMESTIC_CUP',
+      },
+      standingSummary: null,
+      unreadInboxCount: 0,
+      unreadMandatoryCount: 0,
+      seasonComplete: false,
+      squadSummary: { total: 25, available: 24, injured: 1, suspended: 0 },
+      tactic: {
+        id: 'tac-1',
+        clubId: 'club-home',
+        name: 'Default 4-3-3',
+        formation: '4-3-3',
+        mentality: 'POSITIVE',
+        slots: [],
+        benchIds: [],
+        familiarity: 80,
+        instructions: { ...DEFAULT_TEAM_INSTRUCTIONS },
+      },
+    };
+
+    useGameStore.setState({ activeSaveId: 'save-m5-ui', dashboard: baseDashboard });
+    const { rerender } = render(<InboxPage />);
+
+    const domesticBadge = screen.getByTestId('next-fixture-competition-badge');
+    expect(domesticBadge.textContent).toBe('FA Challenge Cup · Round of 32');
+    expect(domesticBadge.getAttribute('data-competition-kind')).toBe('DOMESTIC_CUP');
+
+    useGameStore.setState({
+      dashboard: {
+        ...baseDashboard,
+        nextFixture: {
+          ...baseDashboard.nextFixture!,
+          id: 'tie-ucl-md1',
+          competitionName: 'Champions Cup',
+          roundName: 'League Phase MD 1',
+          competitionKind: 'CHAMPIONS_CUP',
+        },
+      },
+    });
+    rerender(<InboxPage />);
+
+    const euroBadge = screen.getByTestId('next-fixture-competition-badge');
+    expect(euroBadge.textContent).toBe('Champions Cup · League Phase MD 1');
+    expect(euroBadge.getAttribute('data-competition-kind')).toBe('CHAMPIONS_CUP');
   });
 });

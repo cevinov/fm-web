@@ -36,7 +36,9 @@ import { MatchAnalyticsMaps } from './MatchAnalyticsMaps.js';
 import { MomentumChart } from './MomentumChart.js';
 import {
   derivePlayerTallies,
+  formatCompetitionLabel,
   formatEventClock,
+  getCompetitionBadgeClass,
   type ClientMatchCommand,
   type MatchClubMeta,
   type MatchPlayerMeta,
@@ -838,21 +840,46 @@ export function FullTimeSummary({
           e.type === 'GOAL' ||
           e.type === 'OWN_GOAL' ||
           e.type === 'RED_CARD' ||
-          e.type === 'PENALTY_MISSED',
+          e.type === 'PENALTY_MISSED' ||
+          (e.type === 'FULL_TIME' && e.minute > 90),
       ),
     [report.events],
   );
+
+  const cupOutcome = report.cupOutcome;
+  const competitionLabel = cupOutcome
+    ? formatCompetitionLabel(cupOutcome.competitionName, cupOutcome.roundName)
+    : clubMeta.competitionName
+      ? formatCompetitionLabel(clubMeta.competitionName, clubMeta.roundName)
+      : '';
+  const competitionKind = cupOutcome?.kind ?? clubMeta.competitionKind;
+
+  const aetHome = cupOutcome?.extraTime
+    ? report.homeGoals + (cupOutcome.etHomeGoals ?? 0)
+    : null;
+  const aetAway = cupOutcome?.extraTime
+    ? report.awayGoals + (cupOutcome.etAwayGoals ?? 0)
+    : null;
+  const hasPens =
+    cupOutcome?.penHomeGoals !== undefined && cupOutcome?.penAwayGoals !== undefined;
 
   const userGoals =
     clubMeta.userSide === 'home' ? report.homeGoals : report.awayGoals;
   const oppGoals =
     clubMeta.userSide === 'home' ? report.awayGoals : report.homeGoals;
-  const resultLabel =
-    userGoals > oppGoals ? 'VICTORY' : userGoals < oppGoals ? 'DEFEAT' : 'DRAW';
-  const resultClass =
-    userGoals > oppGoals
-      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+  const resultLabel = cupOutcome?.winnerClubId
+    ? cupOutcome.winnerClubId === clubMeta.userClubId
+      ? 'VICTORY'
+      : 'DEFEAT'
+    : userGoals > oppGoals
+      ? 'VICTORY'
       : userGoals < oppGoals
+        ? 'DEFEAT'
+        : 'DRAW';
+  const resultClass =
+    resultLabel === 'VICTORY'
+      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+      : resultLabel === 'DEFEAT'
         ? 'bg-rose-500/20 text-rose-300 border-rose-500/50'
         : 'bg-amber-500/20 text-amber-300 border-amber-500/50';
 
@@ -860,10 +887,19 @@ export function FullTimeSummary({
     <div className="space-y-4" data-testid="full-time-summary">
       <section className="fm-panel rounded-lg p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="rounded bg-[#1a2436] px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
               Full-Time Report
             </span>
+            {competitionLabel ? (
+              <span
+                data-testid="fulltime-competition-badge"
+                data-competition-kind={competitionKind ?? 'LEAGUE'}
+                className={`rounded border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${getCompetitionBadgeClass(competitionKind)}`}
+              >
+                {competitionLabel}
+              </span>
+            ) : null}
             <span className={`rounded border px-2 py-0.5 text-[11px] font-bold uppercase ${resultClass}`}>
               {resultLabel}
             </span>
@@ -908,6 +944,33 @@ export function FullTimeSummary({
             <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 mt-0.5">
               Final Score
             </div>
+            {aetHome !== null && aetAway !== null ? (
+              <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+                <span
+                  data-testid="fulltime-aet-badge"
+                  className="fm-tabular rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-200"
+                >
+                  AET {aetHome}–{aetAway}
+                </span>
+                {hasPens ? (
+                  <span
+                    data-testid="fulltime-pens-badge"
+                    className="fm-tabular rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-200"
+                  >
+                    Pens {cupOutcome!.penHomeGoals}–{cupOutcome!.penAwayGoals}
+                  </span>
+                ) : null}
+              </div>
+            ) : hasPens ? (
+              <div className="mt-1.5 flex items-center justify-center">
+                <span
+                  data-testid="fulltime-pens-badge"
+                  className="fm-tabular rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-200"
+                >
+                  Pens {cupOutcome!.penHomeGoals}–{cupOutcome!.penAwayGoals}
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex items-center justify-end gap-3 min-w-0 text-right">
@@ -960,7 +1023,9 @@ export function FullTimeSummary({
                               ? `⚽ (OG) ${pInfo?.meta.name ?? ev.text}`
                               : ev.type === 'PENALTY_MISSED'
                                 ? `❌ Pen Missed: ${pInfo?.meta.name ?? ev.text}`
-                                : `⚽ ${pInfo?.meta.name ?? ev.text}`}
+                                : ev.type === 'FULL_TIME'
+                                  ? `⏱️ ${ev.text}`
+                                  : `⚽ ${pInfo?.meta.name ?? ev.text}`}
                         </span>
                         {assistInfo ? (
                           <span className="text-[11px] text-slate-400 truncate">

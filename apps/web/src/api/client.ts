@@ -38,6 +38,7 @@ import type {
   ManagerPerformanceState,
   MaskedPlayerView,
   MatchAnalyticsSummary,
+  MatchCupOutcome,
   MatchReport,
   MedicalActionType,
   Nation,
@@ -191,6 +192,9 @@ export interface EnrichedFixture extends Fixture {
   awayClubName: string;
   homeShortName: string;
   awayShortName: string;
+  competitionName?: string;
+  roundName?: string;
+  competitionKind?: 'LEAGUE' | 'DOMESTIC_CUP' | 'CHAMPIONS_CUP' | 'EUROPA_CUP';
 }
 
 export interface ManagerPerformanceSummary extends ManagerPerformanceState {
@@ -983,6 +987,10 @@ export interface MatchAnalyticsResponse {
   analytics: MatchAnalyticsSummary;
   homeClub: AnalyticsClubSummary;
   awayClub: AnalyticsClubSummary;
+  competitionName?: string;
+  roundName?: string;
+  date?: string;
+  cupOutcome?: MatchCupOutcome;
 }
 
 export interface HolidayRequest {

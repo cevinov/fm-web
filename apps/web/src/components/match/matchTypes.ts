@@ -36,6 +36,8 @@ export interface MatchClubSummary {
   stadiumName: string;
 }
 
+export type CompetitionKind = 'LEAGUE' | 'DOMESTIC_CUP' | 'CHAMPIONS_CUP' | 'EUROPA_CUP';
+
 export interface MatchClubMeta {
   fixtureId: string;
   saveId: string;
@@ -44,10 +46,32 @@ export interface MatchClubMeta {
   date: string;
   leagueId: string;
   isDerby: boolean;
+  competitionName?: string;
+  roundName?: string;
+  competitionKind?: CompetitionKind;
   homeClub: MatchClubSummary;
   awayClub: MatchClubSummary;
   homePlayers: MatchPlayerMeta[];
   awayPlayers: MatchPlayerMeta[];
+}
+
+export function getCompetitionBadgeClass(kind?: CompetitionKind): string {
+  switch (kind) {
+    case 'CHAMPIONS_CUP':
+      return 'border-amber-400/50 bg-gradient-to-r from-emerald-950/85 via-amber-950/60 to-emerald-950/85 text-amber-200';
+    case 'EUROPA_CUP':
+      return 'border-amber-500/45 bg-amber-500/15 text-amber-300';
+    case 'DOMESTIC_CUP':
+      return 'border-sky-500/45 bg-sky-500/15 text-sky-300';
+    case 'LEAGUE':
+    default:
+      return 'border-[#2d3c56] bg-[#162033] text-slate-300';
+  }
+}
+
+export function formatCompetitionLabel(competitionName?: string, roundName?: string): string {
+  if (!competitionName) return roundName ?? '';
+  return roundName ? `${competitionName} · ${roundName}` : competitionName;
 }
 
 export type MatchServerMessage =

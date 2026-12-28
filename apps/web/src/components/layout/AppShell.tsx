@@ -40,6 +40,7 @@ import type {
 import type { NavTab } from '../../store/gameStore.js';
 import { formatFixtureCountdown } from '../../utils/format.js';
 import { ClubBadge } from '../common/ClubBadge.js';
+import { getCompetitionBadgeClass } from '../match/matchTypes.js';
 
 export interface AppShellProps {
   clubName: string;
@@ -419,6 +420,16 @@ export function AppShell({
                   >
                     {countdownLabel}
                   </span>
+                  {nextFixture.competitionName &&
+                  nextFixture.competitionKind &&
+                  nextFixture.competitionKind !== 'LEAGUE' ? (
+                    <span
+                      data-testid="topbar-competition-badge"
+                      className={`hidden xl:inline-block max-w-[140px] truncate rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${getCompetitionBadgeClass(nextFixture.competitionKind)}`}
+                    >
+                      {nextFixture.competitionName}
+                    </span>
+                  ) : null}
                   <span className="truncate max-w-[230px]">
                     <span className="font-semibold text-white">{nextFixture.homeShortName}</span>
                     <span className="mx-1 text-slate-500">v</span>
