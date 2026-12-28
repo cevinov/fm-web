@@ -1,0 +1,15 @@
+services:
+  fm-web:
+    image: ghcr.io/cevinov/fm-web:latest
+    container_name: fm-web
+    restart: unless-stopped
+    ports:
+      - "7779:7779"
+    volumes:
+      - ./data:/app/data
+    environment:
+      NODE_ENV: production
+      FM_PORT: "7779"
+      FM_HOST: "0.0.0.0"
+      FM_DATA_DIR: /app/data
+      FM_TRUST_PROXY: "true"

@@ -220,6 +220,11 @@ export function PlayerProfilePage({
     player.transferStatus ?? 'NONE',
   );
   const [chatOpen, setChatOpen] = useState(false);
+  const [scoutingBusy, setScoutingBusy] = useState(false);
+  const [scoutStatusNotice, setScoutStatusNotice] = useState<{
+    kind: 'ok' | 'warn';
+    text: string;
+  } | null>(null);
   const [loadedConcerns, setLoadedConcerns] = useState<PlayerConcern[]>(propConcerns ?? []);
   const [loadedPromises, setLoadedPromises] = useState<PlayerPromise[]>(propPromises ?? []);
   const hubHydrateKeyRef = useRef<string | null>(null);
@@ -238,6 +243,7 @@ export function PlayerProfilePage({
 
   useEffect(() => {
     setLocalTransferStatus(player.transferStatus ?? 'NONE');
+    setScoutStatusNotice(null);
   }, [player.id, player.transferStatus]);
 
   const userClubId = dashboard?.club.id ?? null;
@@ -319,22 +325,59 @@ export function PlayerProfilePage({
   }, [player, roleDef, isMasked]);
 
   const handleAssignScout = async () => {
-    if (!activeSaveId) return;
+    if (!activeSaveId || scoutingBusy) return;
+    setScoutingBusy(true);
+    setScoutStatusNotice(null);
     try {
       const hub = await apiClient.getScoutingHub(activeSaveId);
-      const scout = hub.scouts[0];
-      if (!scout) {
-        setActiveTab('scouting');
+      const existingActive = hub.assignments.find(
+        (a) => a.status === 'ACTIVE' && a.targetType === 'PLAYER' && a.targetId === player.id,
+      );
+      if (existingActive) {
+        setScoutStatusNotice({
+          kind: 'ok',
+          text: `${existingActive.scoutName} is already scouting ${player.shortName}.`,
+        });
         return;
       }
+
+      if (hub.scouts.length === 0) {
+        setScoutStatusNotice({
+          kind: 'warn',
+          text: 'No scouts employed at your club — hire a Scout in the Staff menu first.',
+        });
+        return;
+      }
+
+      const busyScoutIds = new Set(
+        hub.assignments.filter((a) => a.status === 'ACTIVE').map((a) => a.scoutStaffId),
+      );
+      const rankedScouts = [...hub.scouts].sort((a, b) => {
+        const aIdle = busyScoutIds.has(a.id) ? 0 : 1;
+        const bIdle = busyScoutIds.has(b.id) ? 0 : 1;
+        if (bIdle !== aIdle) return bIdle - aIdle;
+        const aScore = a.attributes.judgingPlayerAbility + a.attributes.judgingPlayerPotential;
+        const bScore = b.attributes.judgingPlayerAbility + b.attributes.judgingPlayerPotential;
+        return bScore - aScore;
+      });
+      const chosenScout = rankedScouts[0];
+
       await apiClient.createScoutingAssignment(activeSaveId, {
-        scoutStaffId: scout.id,
+        scoutStaffId: chosenScout.id,
         targetType: 'PLAYER',
         targetId: player.id,
       });
-      setActiveTab('scouting');
-    } catch {
-      setActiveTab('scouting');
+      setScoutStatusNotice({
+        kind: 'ok',
+        text: `${chosenScout.name} assigned to scout ${player.shortName}.`,
+      });
+    } catch (err) {
+      setScoutStatusNotice({
+        kind: 'warn',
+        text: err instanceof Error ? err.message : 'Unable to assign scout.',
+      });
+    } finally {
+      setScoutingBusy(false);
     }
   };
 
@@ -491,10 +534,11 @@ export function PlayerProfilePage({
                 {isMasked ? (
                   <button
                     type="button"
+                    disabled={scoutingBusy}
                     onClick={() => void handleAssignScout()}
-                    className="rounded bg-sky-600/80 px-2 py-0.5 text-[10px] font-bold uppercase text-white hover:bg-sky-500"
+                    className="rounded bg-sky-600/80 px-2 py-0.5 text-[10px] font-bold uppercase text-white hover:bg-sky-500 disabled:opacity-50"
                   >
-                    Assign Scout
+                    {scoutingBusy ? 'Assigning...' : 'Assign Scout'}
                   </button>
                 ) : null}
               </div>
@@ -543,6 +587,24 @@ export function PlayerProfilePage({
                 >
                   <ArrowLeftRight className="h-3.5 w-3.5" />
                   <span>Make Transfer / Loan Offer</span>
+                </button>
+              ) : null}
+
+              {!isOwnPermanentPlayer && !isLoanIn && isMasked ? (
+                <button
+                  type="button"
+                  disabled={scoutingBusy || scoutStatusNotice?.kind === 'ok'}
+                  onClick={() => void handleAssignScout()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-60 transition-colors"
+                >
+                  <Binoculars className="h-3.5 w-3.5" />
+                  <span>
+                    {scoutStatusNotice?.kind === 'ok'
+                      ? 'Scout Assigned'
+                      : scoutingBusy
+                        ? 'Assigning...'
+                        : 'Scout Player'}
+                  </span>
                 </button>
               ) : null}
 
@@ -641,6 +703,20 @@ export function PlayerProfilePage({
                 <span>{isShortlisted ? 'Shortlisted' : 'Shortlist'}</span>
               </button>
             ) : null}
+          </div>
+        ) : null}
+
+        {scoutStatusNotice ? (
+          <div
+            role="status"
+            className={`mt-3 flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
+              scoutStatusNotice.kind === 'ok'
+                ? 'border-sky-500/45 bg-sky-950/40 text-sky-200'
+                : 'border-amber-500/45 bg-amber-950/40 text-amber-200'
+            }`}
+          >
+            <Binoculars className="h-3.5 w-3.5 shrink-0" />
+            <span>{scoutStatusNotice.text}</span>
           </div>
         ) : null}
       </section>

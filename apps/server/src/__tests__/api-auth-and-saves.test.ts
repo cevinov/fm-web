@@ -26,19 +26,26 @@ function extractCookiePair(setCookieHeader: string | string[] | undefined): stri
 function buildMultipartBody(
   boundary: string,
   fields: Record<string, string>,
-  file: { fieldName: string; fileName: string; contentType: string; content: string },
+  file: { fieldName: string; fileName: string; contentType: string; content: string | Buffer },
 ): Buffer {
-  const chunks: string[] = [];
+  const parts: Buffer[] = [];
   for (const [k, v] of Object.entries(fields)) {
-    chunks.push(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
+        'utf8',
+      ),
     );
   }
-  chunks.push(
-    `--${boundary}\r\nContent-Disposition: form-data; name="${file.fieldName}"; filename="${file.fileName}"\r\nContent-Type: ${file.contentType}\r\n\r\n${file.content}\r\n`,
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${file.fieldName}"; filename="${file.fileName}"\r\nContent-Type: ${file.contentType}\r\n\r\n`,
+      'utf8',
+    ),
   );
-  chunks.push(`--${boundary}--\r\n`);
-  return Buffer.from(chunks.join(''), 'utf8');
+  parts.push(Buffer.isBuffer(file.content) ? file.content : Buffer.from(file.content, 'utf8'));
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'));
+  return Buffer.concat(parts);
 }
 
 describe('Personal Auth, Rate Limiting & Game REST API', () => {
@@ -391,6 +398,61 @@ describe('Personal Auth, Rate Limiting & Game REST API', () => {
         headers: { cookie },
       });
       expect(listAfterDel.json().saves).toHaveLength(0);
+
+      // Import (.db) backup: rejects invalid non-SQLite payload, then imports downloaded .db cleanly
+      const badBoundary = '----FmWebImportBad123';
+      const badImportBody = buildMultipartBody(
+        badBoundary,
+        { name: 'Corrupt Save' },
+        {
+          fieldName: 'file',
+          fileName: 'corrupt.db',
+          contentType: 'application/octet-stream',
+          content: 'not-a-valid-sqlite-database-header-at-all-1234567890-abcdef-1234567890-abcdef-1234567890-abcdef-1234567890',
+        },
+      );
+      const badImportRes = await app.inject({
+        method: 'POST',
+        url: '/api/saves/import',
+        headers: {
+          cookie,
+          'content-type': `multipart/form-data; boundary=${badBoundary}`,
+        },
+        payload: badImportBody,
+      });
+      expect(badImportRes.statusCode).toBe(400);
+
+      const okBoundary = '----FmWebImportOk456';
+      const okImportBody = buildMultipartBody(
+        okBoundary,
+        { name: 'Restored Chelsea Backup' },
+        {
+          fieldName: 'file',
+          fileName: `${saveId}.db`,
+          contentType: 'application/x-sqlite3',
+          content: downloadRes.rawPayload,
+        },
+      );
+      const okImportRes = await app.inject({
+        method: 'POST',
+        url: '/api/saves/import',
+        headers: {
+          cookie,
+          'content-type': `multipart/form-data; boundary=${okBoundary}`,
+        },
+        payload: okImportBody,
+      });
+      expect(okImportRes.statusCode).toBe(201);
+      const importedSaveId = okImportRes.json().saveId as string;
+      expect(okImportRes.json().save.name).toBe('Restored Chelsea Backup');
+
+      const importedDash = await app.inject({
+        method: 'GET',
+        url: `/api/saves/${importedSaveId}/dashboard`,
+        headers: { cookie },
+      });
+      expect(importedDash.statusCode).toBe(200);
+      expect(importedDash.json().club.slotKey).toBe('eng-t1-01');
     } finally {
       await app.close();
     }

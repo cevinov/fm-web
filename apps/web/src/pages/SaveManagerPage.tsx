@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -10,6 +10,7 @@ import {
   Play,
   PlusCircle,
   Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import { apiClient, type PlayableClubSummary, type WorldClubsResponse } from '../api/client.js';
@@ -42,9 +43,13 @@ export function SaveManagerPage() {
   const selectSave = useGameStore((s) => s.selectSave);
   const createSave = useGameStore((s) => s.createSave);
   const deleteSave = useGameStore((s) => s.deleteSave);
+  const importSave = useGameStore((s) => s.importSave);
   const closeSaveManager = useGameStore((s) => s.closeSaveManager);
   const clearStatusBanner = useGameStore((s) => s.clearStatusBanner);
   const logout = useGameStore((s) => s.logout);
+
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingSave, setImportingSave] = useState(false);
 
   const [hubView, setHubView] = useState<'hub' | 'guide'>('hub');
   const [expandedCheckpointsSaveId, setExpandedCheckpointsSaveId] = useState<string | null>(null);
@@ -234,14 +239,38 @@ export function SaveManagerPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Existing Career Saves */}
           <section className="lg:col-span-6 fm-panel rounded-lg p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <FolderOpen className="h-4 w-4 text-emerald-400" />
                 <h2 className="text-sm font-bold uppercase tracking-wider text-white">
                   Career Saves ({saves.length})
                 </h2>
               </div>
-              <span className="text-[11px] text-slate-400">SQLite · Portable .db</span>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept=".db,.sqlite,.sqlite3,application/x-sqlite3,application/octet-stream"
+                  aria-label="Import save database file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.currentTarget.value = '';
+                    if (!file) return;
+                    setImportingSave(true);
+                    void importSave(file).finally(() => setImportingSave(false));
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={importingSave}
+                  onClick={() => importFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{importingSave ? 'Importing...' : 'Import Save (.db)'}</span>
+                </button>
+              </div>
             </div>
 
             {saves.length === 0 ? (

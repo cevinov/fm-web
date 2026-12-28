@@ -197,6 +197,7 @@ export interface GameStoreState {
     revealAttributes?: boolean;
   }) => Promise<SaveSummary | null>;
   deleteSave: (saveId: string) => Promise<void>;
+  importSave: (file: File, name?: string) => Promise<SaveSummary | null>;
 
   uploadPack: (formData: FormData) => Promise<PackUploadResponse>;
   syncKagglePack: (body: {
@@ -559,6 +560,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const res = await apiClient.createSave(input);
       await get().loadSavesAndPacks();
       await get().selectSave(res.saveId);
+      return res.save;
+    } catch (err) {
+      const msg = handleSessionError(err, set);
+      set({ statusBanner: { kind: 'error', text: msg } });
+      return null;
+    }
+  },
+
+  importSave: async (file, name) => {
+    try {
+      const res = await apiClient.importSave(file, name);
+      await get().loadSavesAndPacks();
+      set({
+        statusBanner: {
+          kind: 'success',
+          text: `Imported save "${res.save.name}" (${res.save.clubName} · ${res.save.currentDate}).`,
+        },
+      });
       return res.save;
     } catch (err) {
       const msg = handleSessionError(err, set);

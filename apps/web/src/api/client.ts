@@ -1168,6 +1168,18 @@ export const apiClient = {
     });
   },
 
+  importSave(file: File, name?: string): Promise<{ saveId: string; save: SaveSummary }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (name?.trim()) {
+      formData.append('name', name.trim());
+    }
+    return requestJson<{ saveId: string; save: SaveSummary }>('/api/saves/import', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
   listCheckpoints(saveId: string): Promise<{ checkpoints: CheckpointMeta[] }> {
     return requestJson<{ checkpoints: CheckpointMeta[] }>(
       `/api/saves/${encodeURIComponent(saveId)}/checkpoints`,

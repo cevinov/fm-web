@@ -4,9 +4,10 @@ import {
   type PositionCode,
   type ScoutingTargetType,
 } from '@fm-web/engine';
-import { Binoculars, Eye, EyeOff, GitCompare, Plus, Trash2 } from 'lucide-react';
+import { Binoculars, Eye, EyeOff, GitCompare, Plus, Search, Trash2, X } from 'lucide-react';
 import {
   apiClient,
+  type GlobalSearchResponse,
   type PlayerComparisonResponse,
   type ScoutingHubResponse,
 } from '../api/client.js';
@@ -14,6 +15,161 @@ import { useGameStore } from '../store/gameStore.js';
 import { formatUsd, formatWeeklyWageUsd } from '../utils/format.js';
 
 type ScoutingSubTab = 'assignments' | 'reports' | 'compare';
+type SearchPlayerOption = GlobalSearchResponse['players'][number];
+
+interface PlayerAutocompletePickerProps {
+  saveId: string | null;
+  ariaLabel: string;
+  placeholder: string;
+  selectedId: string;
+  selectedLabel: string;
+  excludeOwnClub?: boolean;
+  onSelect: (playerId: string, label: string) => void;
+  onClear: () => void;
+}
+
+function PlayerAutocompletePicker({
+  saveId,
+  ariaLabel,
+  placeholder,
+  selectedId,
+  selectedLabel,
+  excludeOwnClub = false,
+  onSelect,
+  onClear,
+}: PlayerAutocompletePickerProps) {
+  const [query, setQuery] = useState('');
+  const [options, setOptions] = useState<SearchPlayerOption[]>([]);
+  const [open, setOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!saveId || trimmed.length < 2) {
+      setOptions([]);
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void apiClient
+        .globalSearch(saveId, trimmed)
+        .then((res) => {
+          if (cancelled) return;
+          const filtered = excludeOwnClub
+            ? res.players.filter((p) => !p.isOwnPlayer)
+            : res.players;
+          setOptions(filtered);
+          setOpen(true);
+        })
+        .catch(() => {
+          if (!cancelled) setOptions([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [saveId, query, excludeOwnClub]);
+
+  if (selectedId && selectedLabel) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded border border-sky-500/45 bg-sky-950/35 px-2.5 py-1.5 text-xs text-white">
+        <span className="truncate font-medium">{selectedLabel}</span>
+        <button
+          type="button"
+          aria-label={`Clear ${ariaLabel}`}
+          onClick={() => {
+            setQuery('');
+            setOptions([]);
+            onClear();
+          }}
+          className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <div className="relative flex items-center">
+        <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
+        <input
+          type="text"
+          aria-label={ariaLabel}
+          placeholder={placeholder}
+          value={query}
+          onFocus={() => {
+            if (options.length > 0) setOpen(true);
+          }}
+          onBlur={() => {
+            window.setTimeout(() => setOpen(false), 120);
+          }}
+          onChange={(e) => {
+            const val = e.target.value;
+            setQuery(val);
+            if (val.trim().startsWith('player-')) {
+              onSelect(val.trim(), '');
+            } else if (selectedId) {
+              onClear();
+            }
+          }}
+          className="w-full rounded border border-[#2b3952] bg-[#0b0f17] pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+        />
+      </div>
+
+      {open && (searching || options.length > 0 || query.trim().length >= 2) ? (
+        <div
+          role="listbox"
+          aria-label={`${ariaLabel} suggestions`}
+          className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-md border border-[#2b3952] bg-[#0e1420] shadow-xl divide-y divide-[#1a2335]"
+        >
+          {searching ? (
+            <div className="px-3 py-2 text-[11px] text-slate-400">Searching players...</div>
+          ) : options.length === 0 ? (
+            <div className="px-3 py-2 text-[11px] text-slate-500">No matching players found.</div>
+          ) : (
+            options.map((opt) => {
+              const display = `${opt.name} (${opt.primaryPosition} · ${opt.age}y · ${opt.clubName})`;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="option"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onSelect(opt.id, display);
+                    setQuery('');
+                    setOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-[#172236] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-white">{opt.name}</div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      {opt.primaryPosition} · {opt.age}y · {opt.clubName}
+                    </div>
+                  </div>
+                  <span className="fm-tabular shrink-0 rounded bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                    {opt.knowledgePct}%
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * Scouting Hub: Active scout assignments, scouted player reports with knowledge %,
@@ -34,12 +190,15 @@ export function ScoutingPage() {
   const [scoutId, setScoutId] = useState('');
   const [targetType, setTargetType] = useState<ScoutingTargetType>('FOCUS');
   const [targetId, setTargetId] = useState('');
+  const [targetPlayerLabel, setTargetPlayerLabel] = useState('');
   const [focusPosition, setFocusPosition] = useState<PositionCode>('ST');
   const [focusMaxAge, setFocusMaxAge] = useState(21);
 
   // Compare form
   const [compareA, setCompareA] = useState('');
+  const [compareALabel, setCompareALabel] = useState('');
   const [compareB, setCompareB] = useState('');
+  const [compareBLabel, setCompareBLabel] = useState('');
   const [comparison, setComparison] = useState<PlayerComparisonResponse | null>(null);
 
   const load = useCallback(async () => {
@@ -82,10 +241,16 @@ export function ScoutingPage() {
   const handleCreateAssignment = async () => {
     if (!activeSaveId || !scoutId) return;
     setError(null);
+    if (targetType === 'PLAYER' && !targetId.trim()) {
+      setError('Select a player by name to assign your scout.');
+      return;
+    }
     const resolvedTarget =
       targetType === 'FOCUS'
         ? `focus-${focusPosition.toLowerCase()}-u${focusMaxAge}`
-        : targetId || (targetType === 'LEAGUE' ? (data?.leagues[0]?.id ?? '') : 'England');
+        : targetType === 'PLAYER'
+          ? targetId.trim()
+          : targetId || (targetType === 'LEAGUE' ? (data?.leagues[0]?.id ?? '') : 'England');
     try {
       await apiClient.createScoutingAssignment(activeSaveId, {
         scoutStaffId: scoutId,
@@ -94,6 +259,10 @@ export function ScoutingPage() {
         focusPosition: targetType === 'FOCUS' ? focusPosition : null,
         focusMaxAge: targetType === 'FOCUS' ? focusMaxAge : null,
       });
+      if (targetType === 'PLAYER') {
+        setTargetId('');
+        setTargetPlayerLabel('');
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create scouting assignment.');
@@ -210,13 +379,18 @@ export function ScoutingPage() {
                 <label className="mb-1 block text-slate-400">Assignment Type</label>
                 <select
                   value={targetType}
-                  onChange={(e) => setTargetType(e.target.value as ScoutingTargetType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as ScoutingTargetType;
+                    setTargetType(nextType);
+                    setTargetId('');
+                    setTargetPlayerLabel('');
+                  }}
                   className="w-full rounded border border-[#2b3952] bg-[#0b0f17] px-2.5 py-1.5 text-white"
                 >
                   <option value="FOCUS">Position + Max Age</option>
                   <option value="LEAGUE">League</option>
                   <option value="NATION">Nation</option>
-                  <option value="PLAYER">Specific Player ID</option>
+                  <option value="PLAYER">Specific Player</option>
                 </select>
               </div>
               {targetType === 'FOCUS' ? (
@@ -279,20 +453,29 @@ export function ScoutingPage() {
                 </div>
               ) : (
                 <div className="lg:col-span-2">
-                  <label className="mb-1 block text-slate-400">Player ID</label>
-                  <input
-                    type="text"
-                    placeholder="player-..."
-                    value={targetId}
-                    onChange={(e) => setTargetId(e.target.value)}
-                    className="w-full rounded border border-[#2b3952] bg-[#0b0f17] px-2.5 py-1.5 text-white"
+                  <label className="mb-1 block text-slate-400">Target Player</label>
+                  <PlayerAutocompletePicker
+                    saveId={activeSaveId}
+                    ariaLabel="Search target player"
+                    placeholder="Type player name (e.g. Yamal, Kane)..."
+                    selectedId={targetId}
+                    selectedLabel={targetPlayerLabel}
+                    excludeOwnClub
+                    onSelect={(id, label) => {
+                      setTargetId(id);
+                      setTargetPlayerLabel(label);
+                    }}
+                    onClear={() => {
+                      setTargetId('');
+                      setTargetPlayerLabel('');
+                    }}
                   />
                 </div>
               )}
               <div className="flex items-end">
                 <button
                   type="button"
-                  disabled={!scoutId}
+                  disabled={!scoutId || (targetType === 'PLAYER' && !targetId.trim())}
                   onClick={() => void handleCreateAssignment()}
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50"
                 >
@@ -429,24 +612,41 @@ export function ScoutingPage() {
             <span>Compare Players Side-by-Side</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <input
-              type="text"
-              placeholder="Player A ID"
-              value={compareA}
-              onChange={(e) => setCompareA(e.target.value)}
-              className="rounded border border-[#2b3952] bg-[#0b0f17] px-2.5 py-1.5 text-white"
+            <PlayerAutocompletePicker
+              saveId={activeSaveId}
+              ariaLabel="Search Player A"
+              placeholder="Search Player A by name..."
+              selectedId={compareA}
+              selectedLabel={compareALabel}
+              onSelect={(id, label) => {
+                setCompareA(id);
+                setCompareALabel(label);
+              }}
+              onClear={() => {
+                setCompareA('');
+                setCompareALabel('');
+              }}
             />
-            <input
-              type="text"
-              placeholder="Player B ID"
-              value={compareB}
-              onChange={(e) => setCompareB(e.target.value)}
-              className="rounded border border-[#2b3952] bg-[#0b0f17] px-2.5 py-1.5 text-white"
+            <PlayerAutocompletePicker
+              saveId={activeSaveId}
+              ariaLabel="Search Player B"
+              placeholder="Search Player B by name..."
+              selectedId={compareB}
+              selectedLabel={compareBLabel}
+              onSelect={(id, label) => {
+                setCompareB(id);
+                setCompareBLabel(label);
+              }}
+              onClear={() => {
+                setCompareB('');
+                setCompareBLabel('');
+              }}
             />
             <button
               type="button"
+              disabled={!compareA.trim() || !compareB.trim()}
               onClick={() => void handleCompare()}
-              className="rounded bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500"
+              className="rounded bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500 disabled:opacity-50"
             >
               Compare
             </button>

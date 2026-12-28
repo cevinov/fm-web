@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -19,7 +21,13 @@ import {
 } from '../db/checkpoints.js';
 import type { MetaDb } from '../db/meta-db.js';
 import { metaSchema, type SaveIndexRow } from '../db/meta-schema.js';
-import { assertSafeId, getSavesDir, removeSqliteSidecars, resolveWithinDir } from '../db/paths.js';
+import {
+  assertSafeId,
+  getSaveDbPath,
+  getSavesDir,
+  removeSqliteSidecars,
+  resolveWithinDir,
+} from '../db/paths.js';
 import { createSaveDb, deleteSaveFiles, openSaveDb } from '../db/save-db.js';
 import { getRestoredSaveSummary, saveDbExists, withSaveLock } from '../db/save-queries.js';
 import { loadStoredPack } from './packs.js';
@@ -318,5 +326,132 @@ export function registerSaveRoutes(
         removeSqliteSidecars(tempPath);
       }
     });
+  });
+
+  app.post('/api/saves/import', async (req, reply) => {
+    if (!req.isMultipart()) {
+      return reply.code(400).send({ error: 'Multipart file upload is required.' });
+    }
+
+    let fileBuffer: Buffer | null = null;
+    let fileName = '';
+    const fields: Record<string, string> = {};
+
+    for await (const part of req.parts()) {
+      if (part.type === 'file') {
+        if (fileBuffer !== null) {
+          part.file.resume();
+          continue;
+        }
+        fileBuffer = await part.toBuffer();
+        fileName = part.filename || '';
+      } else {
+        fields[part.fieldname] = String(part.value ?? '');
+      }
+    }
+
+    if (!fileBuffer || fileBuffer.length < 100) {
+      return reply.code(400).send({ error: 'Uploaded save file is empty or too small.' });
+    }
+
+    const sqliteMagic = Buffer.from('SQLite format 3\0', 'utf8');
+    if (!fileBuffer.subarray(0, 16).equals(sqliteMagic)) {
+      return reply.code(400).send({
+        error: 'Invalid save file: must be a valid SQLite 3 (.db) career backup.',
+      });
+    }
+
+    const saveId = generateSafeId('save');
+    const savesDir = getSavesDir(config.dataDir);
+    fs.mkdirSync(savesDir, { recursive: true });
+    const tempPath = resolveWithinDir(
+      savesDir,
+      `${saveId}.import-${crypto.randomBytes(4).toString('hex')}.db`,
+    );
+    const finalPath = getSaveDbPath(config.dataDir, saveId);
+
+    try {
+      fs.writeFileSync(tempPath, fileBuffer);
+
+      // Verify SQLite integrity & required FM-Web core tables in read-only mode first
+      const probe = new Database(tempPath, { readonly: true, fileMustExist: true });
+      try {
+        const integrity = probe.pragma('quick_check(1)', { simple: true });
+        if (integrity !== 'ok') {
+          return reply.code(400).send({ error: 'Save file failed SQLite integrity check.' });
+        }
+        const requiredTables = ['meta_state', 'clubs', 'players', 'leagues', 'nations', 'fixtures'];
+        const existingTables = new Set(
+          (
+            probe
+              .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+              .all() as Array<{ name: string }>
+          ).map((r) => r.name),
+        );
+        for (const tbl of requiredTables) {
+          if (!existingTables.has(tbl)) {
+            return reply.code(400).send({
+              error: `Invalid FM-Web save database: missing required table "${tbl}".`,
+            });
+          }
+        }
+      } finally {
+        probe.close();
+      }
+
+      removeSqliteSidecars(finalPath);
+      fs.renameSync(tempPath, finalPath);
+
+      // Upgrade schema (v1..v4 -> v5) idempotently and extract summary metadata
+      const summary = getRestoredSaveSummary(config.dataDir, saveId);
+      if (!summary.userClubId || !summary.clubName) {
+        deleteSaveFiles(config.dataDir, saveId);
+        return reply.code(400).send({
+          error: 'Invalid FM-Web save database: managed club could not be resolved.',
+        });
+      }
+
+      const rawCustomName = fields.name?.trim();
+      const baseFileLabel = fileName
+        ? path.basename(fileName, path.extname(fileName)).replace(/^save-[a-z0-9-]+$/i, '').trim()
+        : '';
+      const defaultLabel = `${summary.clubName} (${summary.seasonYear}/${String(summary.seasonYear + 1).slice(-2)}) [Imported]`;
+      const saveName = (rawCustomName || baseFileLabel || defaultLabel).slice(0, 80);
+      const now = Date.now();
+
+      const saveRow: SaveIndexRow = {
+        id: saveId,
+        name: saveName,
+        managerName: (summary.managerName || 'Manager').slice(0, 80),
+        userClubId: summary.userClubId,
+        clubName: summary.clubName,
+        seasonYear: summary.seasonYear,
+        currentDate: summary.currentDate,
+        packId: null,
+        packName: 'Imported Backup',
+        createdAt: now,
+        updatedAt: now,
+        lastPlayedAt: now,
+      };
+
+      try {
+        metaDb.db.insert(metaSchema.saves).values(saveRow).run();
+      } catch (err) {
+        deleteSaveFiles(config.dataDir, saveId);
+        throw err;
+      }
+
+      return reply.code(201).send({
+        saveId,
+        save: saveRow,
+      });
+    } catch (err) {
+      deleteSaveFiles(config.dataDir, saveId);
+      const message = err instanceof Error ? err.message : 'Failed to import SQLite save file.';
+      return reply.code(400).send({ error: message });
+    } finally {
+      fs.rmSync(tempPath, { force: true });
+      removeSqliteSidecars(tempPath);
+    }
   });
 }

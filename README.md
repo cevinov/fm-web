@@ -75,3 +75,14 @@ To play privately across your laptop, tablet, or phone without exposing a public
 ```bash
 tailscale serve --bg 7779
 ```
+
+## CI/CD & Prebuilt GHCR Deployment
+
+GitHub Actions (`.github/workflows/ci-cd.yml`) runs `npm run typecheck`, `npm run build`, and `npm test` on every push and pull request, then publishes a multi-arch (`linux/amd64`, `linux/arm64`) image to `ghcr.io/cevinov/fm-web:latest` whenever `main` or a `v*` tag passes verification.
+
+To deploy or update using the prebuilt image without compiling on your server:
+
+```bash
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+```

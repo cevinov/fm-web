@@ -9,6 +9,7 @@ import { AppShell } from '../components/layout/AppShell.js';
 import { AcademyPage } from '../pages/AcademyPage.js';
 import { MedicalPage } from '../pages/MedicalPage.js';
 import { PlayerProfilePage } from '../pages/PlayerProfilePage.js';
+import { SaveManagerPage } from '../pages/SaveManagerPage.js';
 import { ScoutingPage } from '../pages/ScoutingPage.js';
 import { StaffPage } from '../pages/StaffPage.js';
 import { TrainingPage } from '../pages/TrainingPage.js';
@@ -355,5 +356,259 @@ describe('Milestone 3 Web UI', () => {
     await waitFor(() => expect(screen.getByText('Leo Wonderkid')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /Sign U21/i }));
     await waitFor(() => expect(intakeSpy).toHaveBeenCalledWith('save-m3-ui', 'in-1', 'SIGN_U21'));
+  });
+
+  it('supports player-name autocomplete in ScoutingPage (Specific Player & Compare), idle-scout 1-click scouting on PlayerProfilePage, and .db import in SaveManagerPage', async () => {
+    const busyScout: StaffProfile = {
+      id: 'scout-busy',
+      clubId: 'c-1',
+      name: 'Busy Scout',
+      nationality: 'England',
+      age: 45,
+      role: 'CHIEF_SCOUT',
+      wageWeeklyUsd: 15_000,
+      contractExpiry: '2028-06-30',
+      attributes: {
+        attacking: 8,
+        defending: 8,
+        tactical: 12,
+        technical: 10,
+        mental: 14,
+        fitness: 8,
+        goalkeeping: 5,
+        workingWithYoungsters: 12,
+        judgingPlayerAbility: 19,
+        judgingPlayerPotential: 19,
+        tacticalKnowledge: 14,
+        physiotherapy: 4,
+        sportsScience: 5,
+        motivating: 10,
+        determination: 15,
+        levelOfDiscipline: 13,
+      },
+    };
+    const idleScout: StaffProfile = {
+      ...busyScout,
+      id: 'scout-idle',
+      name: 'Idle Ace Scout',
+      role: 'SCOUT',
+      attributes: {
+        ...busyScout.attributes,
+        judgingPlayerAbility: 17,
+        judgingPlayerPotential: 18,
+      },
+    };
+
+    vi.spyOn(apiClient, 'getScoutingHub').mockResolvedValue({
+      clubId: 'c-1',
+      revealAttributes: false,
+      scouts: [busyScout, idleScout],
+      assignments: [
+        {
+          id: 'as-existing',
+          clubId: 'c-1',
+          scoutStaffId: 'scout-busy',
+          scoutName: 'Busy Scout',
+          targetType: 'LEAGUE',
+          targetId: 'league-esp-t1',
+          targetLabel: 'Spanish First Division',
+          focusPosition: null,
+          focusMaxAge: null,
+          knowledgePct: 40,
+          status: 'ACTIVE',
+          startedDate: '2025-07-01',
+          updatedAt: 1,
+        },
+      ],
+      reports: [],
+      leagues: [{ id: 'league-esp-t1', name: 'Spanish First Division', tier: 1 }],
+      nations: [{ id: 'nation-esp', code: 'ESP', name: 'Spain' }],
+    });
+
+    vi.spyOn(apiClient, 'globalSearch').mockResolvedValue({
+      players: [
+        {
+          id: 'p-yamal',
+          name: 'Lamine Yamal',
+          shortName: 'L. Yamal',
+          primaryPosition: 'AMR',
+          age: 19,
+          clubId: 'c-barca',
+          clubName: 'FC Barcelona',
+          isOwnPlayer: false,
+          knowledgePct: 35,
+          isMasked: true,
+        },
+        {
+          id: 'p-palmer',
+          name: 'Cole Palmer',
+          shortName: 'C. Palmer',
+          primaryPosition: 'AMC',
+          age: 24,
+          clubId: 'c-1',
+          clubName: 'Chelsea',
+          isOwnPlayer: true,
+          knowledgePct: 100,
+          isMasked: false,
+        },
+      ],
+      clubs: [],
+      staff: [],
+    });
+
+    const createAssignSpy = vi.spyOn(apiClient, 'createScoutingAssignment').mockResolvedValue({
+      ok: true,
+      assignment: {
+        id: 'as-new',
+        clubId: 'c-1',
+        scoutStaffId: 'scout-idle',
+        targetType: 'PLAYER',
+        targetId: 'p-yamal',
+        focusPosition: null,
+        focusMaxAge: null,
+        knowledgePct: 35,
+        status: 'ACTIVE',
+        startedDate: '2025-07-01',
+        updatedAt: 2,
+      },
+    });
+
+    const compareSpy = vi.spyOn(apiClient, 'comparePlayers').mockResolvedValue({
+      revealAttributes: false,
+      valueDiffUsd: 10_000_000,
+      wageDiffWeeklyUsd: 10_000,
+      categoryDiffs: { technical: -0.6, mental: -1.1, physical: 1.1, goalkeeping: -0.1 },
+      playerA: {
+        playerId: 'p-yamal',
+        clubId: 'c-barca',
+        name: 'Lamine Yamal',
+        primaryPosition: 'AMR',
+        age: 19,
+        nationality: 'Spain',
+        marketValueUsd: 95_000_000,
+        wageWeeklyUsd: 160_000,
+        contractExpiry: '2029-06-30',
+        masked: { knowledgePct: 35 } as never,
+        categoryAverages: { technical: 16.2, mental: 14.8, physical: 15.5, goalkeeping: 2.0 },
+      },
+      playerB: {
+        playerId: 'p-palmer',
+        clubId: 'c-1',
+        name: 'Cole Palmer',
+        primaryPosition: 'AMC',
+        age: 24,
+        nationality: 'England',
+        marketValueUsd: 85_000_000,
+        wageWeeklyUsd: 150_000,
+        contractExpiry: '2030-06-30',
+        masked: { knowledgePct: 100 } as never,
+        categoryAverages: { technical: 16.8, mental: 15.9, physical: 14.4, goalkeeping: 2.1 },
+      },
+    });
+
+    // 1. ScoutingPage player-name autocomplete for Specific Player & Compare Players
+    const scoutView = render(<ScoutingPage />);
+    await waitFor(() => expect(screen.getByText(/Create Scout Assignment/i)).toBeTruthy());
+
+    const typeSelect = screen.getByDisplayValue(/Position \+ Max Age/i);
+    fireEvent.change(typeSelect, { target: { value: 'PLAYER' } });
+
+    const targetInput = screen.getByLabelText(/Search target player/i);
+    fireEvent.change(targetInput, { target: { value: 'ya' } });
+    await waitFor(() => expect(screen.getByText('Lamine Yamal')).toBeTruthy());
+    // Own-club player Cole Palmer is excluded from external scout assignment suggestions
+    expect(screen.queryByText('Cole Palmer')).toBeNull();
+
+    fireEvent.mouseDown(screen.getByText('Lamine Yamal'));
+    fireEvent.click(screen.getByRole('button', { name: /Assign Scout/i }));
+    await waitFor(() =>
+      expect(createAssignSpy).toHaveBeenCalledWith(
+        'save-m3-ui',
+        expect.objectContaining({ targetType: 'PLAYER', targetId: 'p-yamal' }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Compare Players/i }));
+    fireEvent.change(screen.getByLabelText(/Search Player A/i), { target: { value: 'ya' } });
+    await waitFor(() => expect(screen.getByText('Lamine Yamal')).toBeTruthy());
+    fireEvent.mouseDown(screen.getByText('Lamine Yamal'));
+
+    fireEvent.change(screen.getByLabelText(/Search Player B/i), { target: { value: 'pa' } });
+    await waitFor(() => expect(screen.getByText('Cole Palmer')).toBeTruthy());
+    fireEvent.mouseDown(screen.getByText('Cole Palmer'));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Compare$/i }));
+    await waitFor(() => expect(compareSpy).toHaveBeenCalledWith('save-m3-ui', 'p-yamal', 'p-palmer'));
+    scoutView.unmount();
+
+    // 2. PlayerProfilePage 1-click Assign Scout prefers idle scout and displays inline notice
+    const world = generateStarterWorld(101, 2025);
+    const chelsea = world.clubs.find((c) => c.slotKey === 'eng-t1-01')!;
+    const realMadrid = world.clubs.find((c) => c.slotKey === 'esp-t1-01')!;
+    const target = world.players.find((p) => p.clubId === realMadrid.id)!;
+    const masked = maskPlayerForClub(world, chelsea.id, target, 20);
+    const { technical: _t, mental: _m, physical: _p, goalkeeping: _g, hidden: _h, ...rest } = target;
+
+    createAssignSpy.mockClear();
+    const profView = render(
+      <PlayerProfilePage
+        player={{ ...rest, scouting: masked } as unknown as typeof target}
+        club={realMadrid}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /assign scout/i }));
+    await waitFor(() => {
+      expect(createAssignSpy).toHaveBeenCalledWith('save-m3-ui', {
+        scoutStaffId: 'scout-idle',
+        targetType: 'PLAYER',
+        targetId: target.id,
+      });
+      expect(screen.getByRole('status').textContent).toContain('Idle Ace Scout');
+    });
+    profView.unmount();
+
+    // 3. SaveManagerPage Import Save (.db) file upload
+    vi.spyOn(apiClient, 'getWorldClubs').mockResolvedValue({
+      packId: null,
+      packName: null,
+      seasonYear: 2025,
+      nations: world.nations,
+      leagues: world.leagues,
+      clubs: [],
+    });
+    const importedSummary = {
+      id: 'save-imported-1',
+      name: 'Chelsea (2027/28) [Imported]',
+      managerName: 'vinovin',
+      userClubId: chelsea.id,
+      clubName: 'Chelsea',
+      seasonYear: 2027,
+      currentDate: '2027-07-01',
+      packId: null,
+      packName: 'Imported Backup',
+      createdAt: 1,
+      updatedAt: 1,
+      lastPlayedAt: 1,
+    };
+    const importSpy = vi.spyOn(apiClient, 'importSave').mockResolvedValue({
+      saveId: importedSummary.id,
+      save: importedSummary,
+    });
+    vi.spyOn(apiClient, 'listSaves').mockResolvedValue({ saves: [importedSummary] });
+    vi.spyOn(apiClient, 'listPacks').mockResolvedValue({ packs: [] });
+
+    render(<SaveManagerPage />);
+    expect(screen.getByRole('button', { name: /Import Save \(\.db\)/i })).toBeTruthy();
+
+    const fileInput = screen.getByLabelText(/Import save database file/i);
+    const fakeDbFile = new File(['SQLite format 3\0dummy'], 'chelsea-backup.db', {
+      type: 'application/x-sqlite3',
+    });
+    fireEvent.change(fileInput, { target: { files: [fakeDbFile] } });
+
+    await waitFor(() => {
+      expect(importSpy).toHaveBeenCalledWith(fakeDbFile, undefined);
+      expect(screen.getByText(/Imported save "Chelsea \(2027\/28\) \[Imported\]"/i)).toBeTruthy();
+    });
   });
 });
